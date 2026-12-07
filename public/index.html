@@ -16,9 +16,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/css/app.css?v=6" />
+  <link rel="stylesheet" href="/css/app.css?v=7" />
 </head>
 <body>
+  <!-- Quick Brand Splash Screen (respects reduced motion, dismisses automatically or on tap) -->
+  <div id="ondeSplash" class="onde-splash" role="presentation" aria-hidden="true">
+    <div class="onde-splash-frame">
+      <img src="/img/onde-hero-ufrpe.jpg" alt="" class="onde-splash-img" />
+      <div class="onde-splash-bar"><span class="onde-splash-progress"></span></div>
+    </div>
+  </div>
+
   <!-- Keyboard Skip Links -->
   <a href="#mainContent" class="skip-link">Pular para o conteúdo principal</a>
   <a href="#actionDock" class="skip-link">Pular para ações rápidas (Onde? / Vi o Circular)</a>
@@ -280,6 +288,9 @@
           </div>
 
           <div class="card how-card">
+            <figure class="how-hero-figure">
+              <img src="/img/onde-hero-ufrpe.jpg" alt="Onde? — Circular UFRPE: micro-ônibus branco da UFRPE em frente ao prédio azul do campus com rota colaborativa" class="how-hero-img" loading="lazy" />
+            </figure>
             <h3>🛡️ Como funciona sem Arduino?</h3>
             <ul>
               <li><strong>1 toque substitui o "onde?":</strong> quem vê o Circular marca a parada e todo o campus recebe na hora.</li>
@@ -487,6 +498,21 @@
   <!-- Toast Stack -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
+  <script>
+    (function () {
+      const splash = document.getElementById('ondeSplash');
+      if (!splash) return;
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const dismiss = () => {
+        splash.classList.add('is-hidden');
+        setTimeout(() => splash.remove(), 350);
+      };
+      if (reduced) { splash.remove(); return; }
+      splash.addEventListener('click', dismiss, { once: true });
+      window.addEventListener('load', () => setTimeout(dismiss, 950), { once: true });
+      setTimeout(dismiss, 2200);
+    })();
+  </script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script type="module" src="/js/app.js?v=6"></script>
 </body>

@@ -2086,3 +2086,78 @@ kbd {
   .hide-xs { display: none; }
   .a11y-btn-label { display: none; }
 }
+
+/* Onde? Brand Splash & Hero Banner */
+.onde-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 40%, #eef5f0 0%, #dbeae0 100%);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .onde-splash {
+  background: radial-gradient(circle at 50% 40%, #0f2419 0%, #08150f 100%);
+}
+
+.onde-splash.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.onde-splash-frame {
+  width: min(94vw, 760px);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(15, 36, 25, 0.25);
+  border: 2px solid rgba(15, 81, 50, 0.18);
+  background: #ffffff;
+}
+
+.onde-splash-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.onde-splash-bar {
+  height: 4px;
+  background: rgba(15, 81, 50, 0.14);
+  overflow: hidden;
+}
+
+.onde-splash-progress {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--green), var(--amber-bright));
+  transform-origin: left center;
+  animation: splashFill 0.95s ease-out forwards;
+}
+
+@keyframes splashFill {
+  from { transform: scaleX(0.08); }
+  to { transform: scaleX(1); }
+}
+
+.how-hero-figure {
+  margin: -14px -14px 12px -14px;
+  overflow: hidden;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.how-hero-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}

@@ -1,8 +1,8 @@
-const CACHE_NAME = 'onde-circular-ufrpe-v8';
+const CACHE_NAME = 'onde-circular-ufrpe-v9';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/css/app.css?v=6',
+  '/css/app.css?v=7',
   '/js/app.js?v=6',
   '/js/sync.js',
   '/js/a11y.js',
@@ -13,7 +13,8 @@ const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  '/icons/icon-512.png',
+  '/img/onde-hero-ufrpe.jpg'
 ];
 
 self.addEventListener('install', event => {
