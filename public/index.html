@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f5132" />
+  <meta name="description" content="Acompanhe o ônibus Circular da UFRPE (Campus Dois Irmãos) em tempo real com colaboração dos estudantes e recursos completos de acessibilidade." />
+  <title>Circular Rural — UFRPE (Dois Irmãos)</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/css/app.css?v=5" />
+</head>
+<body>
+  <!-- Keyboard Skip Links -->
+  <a href="#mainContent" class="skip-link">Pular para o conteúdo principal</a>
+  <a href="#actionDock" class="skip-link">Pular para ações rápidas (Onde? / Vi o Circular)</a>
+
+  <!-- Screen-Reader Live Announcement Regions -->
+  <div id="srLivePolite" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <div id="srLiveAssertive" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar" role="banner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">🚌</div>
+        <div class="brand-text">
+          <h1>Circular Rural</h1>
+          <span class="brand-sub">UFRPE · Campus Dois Irmãos</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="connBadge" class="pill pill-connecting" role="status" title="Status da sincronização">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="connLabel">Conectando…</span>
+        </span>
+        <button id="btnA11y" class="btn-a11y" type="button" aria-haspopup="dialog" aria-controls="a11yModal" aria-expanded="false" title="Abrir opções de acessibilidade (Alt+A)">
+          <span aria-hidden="true">♿</span>
+          <span class="a11y-btn-label">Acessibilidade</span>
+          <span id="a11yCountBadge" class="a11y-count hidden" aria-label="opções de acessibilidade ativas">0</span>
+        </button>
+        <button id="btnDemo" class="btn-icon-text" type="button" aria-pressed="false" title="Simular o Circular na rota real para testes">
+          ▶ <span class="hide-xs">Simular</span>
+        </button>
+        <button id="btnTheme" class="btn-icon" type="button" aria-label="Alternar tema claro e escuro" aria-pressed="false" title="Alternar tema claro/escuro">
+          🌙
+        </button>
+      </div>
+    </header>
+
+    <!-- Operational Alert Banner -->
+    <div id="alertBanner" class="alert-banner hidden" role="alert">
+      <div class="alert-banner-body">
+        <strong id="alertBannerTitle">Aviso operacional</strong>
+        <span id="alertBannerText"></span>
+      </div>
+      <button id="btnAlertNormalized" class="btn-mini" type="button">Voltou ao normal</button>
+    </div>
+
+    <!-- Main Responsive Grid -->
+    <main id="mainContent" class="main-grid" tabindex="-1">
+      <!-- Left / Top: Interactive Map & Schematic Switcher -->
+      <section class="map-panel" aria-label="Mapa e trajeto do Circular da UFRPE">
+        <div class="map-toolbar">
+          <div class="segmented" role="tablist" aria-label="Modo de visualização do trajeto">
+            <button id="viewMapBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="leafletMap">🗺️ Mapa Real</button>
+            <button id="viewLineBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="schematicView">⚡ Linha Rápida</button>
+          </div>
+          <div class="map-tools-right">
+            <button id="btnEditRoute" class="btn-chip btn-chip-edit" type="button" aria-pressed="false" title="Marcar, arrastar ou apagar paradas diretamente no mapa">✏️ Editar paradas</button>
+            <button id="btnLocateMe" class="btn-chip" type="button" title="Detectar parada mais próxima por GPS">📍 Perto de mim</button>
+            <button id="btnRecenter" class="btn-chip" type="button" title="Centralizar mapa no campus">🎯 Campus</button>
+          </div>
+        </div>
+
+        <div id="shiftBar" class="shift-bar" role="region" aria-label="Turno e itinerário do Circular">
+          <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)</span>
+          <div class="shift-pills" role="group" aria-label="Selecionar visualização de turno">
+            <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–19h / após 19h)">Auto</button>
+            <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 19h)">☀️ 07h–19h</button>
+            <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · sem Zootecnia e Pesca)">🌙 19h–22h30</button>
+          </div>
+        </div>
+
+        <div id="editMapBanner" class="edit-map-banner hidden" role="status">
+          📍 <strong>Modo edição:</strong> clique em qualquer ponto do mapa para adicionar uma parada ou <strong>arraste os pinos</strong> para ajustar.
+        </div>
+
+        <p class="sr-only">
+          O mapa interativo exibe o trajeto circular de 4,12 km na UFRPE Dois Irmãos. Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
+        </p>
+
+        <div id="mapContainer" class="map-stage">
+          <div id="leafletMap" class="leaflet-canvas" role="region" aria-label="Mapa interativo do Campus Dois Irmãos da UFRPE"></div>
+          <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as 10 paradas do Circular"></div>
+
+          <!-- Floating Legend -->
+          <div class="map-legend" aria-hidden="true">
+            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Transrural (4,1 km)</span></span>
+            <span><i class="swatch swatch-bus"></i> Circular</span>
+            <span><i class="swatch swatch-onde"></i> "Onde?"</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right / Bottom: Live Status, Actions, Stops, Feed & Olheiros -->
+      <section class="control-panel" aria-label="Painel de acompanhamento e colaboração">
+        <!-- Interactive Route & Stop Editor Card (shown while editing) -->
+        <article id="routeEditorCard" class="card editor-card hidden" aria-labelledby="editorTitle">
+          <div class="editor-head">
+            <div>
+              <h2 id="editorTitle">✏️ Demarcar Paradas do Circular</h2>
+              <p class="muted-meta">Clique no mapa para adicionar, arraste os pinos ou remova onde o ônibus não passa.</p>
+            </div>
+            <button id="btnCancelEdit" class="btn-icon" type="button" aria-label="Sair do editor de paradas">✕</button>
+          </div>
+
+          <div class="editor-meta-row">
+            <label for="editorLoopMin">Tempo médio de 1 volta (min)</label>
+            <input id="editorLoopMin" type="number" min="5" max="90" value="20" />
+            <span id="editorStopCounter" class="badge badge-gps">0 paradas</span>
+          </div>
+
+          <div class="editor-tools">
+            <button id="btnClearDraft" class="btn-chip" type="button" title="Apagar todas as paradas do rascunho para marcar do zero">🧹 Limpar tudo</button>
+            <button id="btnPreviewRoute" class="btn-chip" type="button" title="Calcular traçado 100% interno pela Transrural e vias do campus (sem Rua Manuel de Medeiros)">🛣️ Traçar na Transrural</button>
+            <button id="btnCopyDraft" class="btn-chip" type="button" title="Copiar lista JSON das paradas marcadas">📋 Copiar JSON</button>
+          </div>
+
+          <div id="draftStopsList" class="draft-stops-list" aria-label="Lista editável de paradas"></div>
+
+          <div class="editor-save-row">
+            <button id="btnSaveRoute" class="btn-submit" type="button">💾 Salvar rota oficial na UFRPE</button>
+          </div>
+        </article>
+
+        <!-- Hero Status Card -->
+        <article class="card hero-card" aria-labelledby="heroHeading">
+          <h2 id="heroHeading" class="sr-only">Situação atual do Circular</h2>
+          <div class="hero-top">
+            <div class="my-stop-picker">
+              <label for="myStopSelect">Minha parada</label>
+              <select id="myStopSelect" aria-label="Escolher minha parada na UFRPE"></select>
+            </div>
+            <div class="eta-box" id="heroEtaBox" aria-live="polite">
+              <span class="eta-value" id="heroEtaValue">--</span>
+              <span class="eta-unit" id="heroEtaUnit">sem sinal</span>
+            </div>
+          </div>
+
+          <div class="hero-status">
+            <div class="status-row">
+              <span id="sourceBadge" class="badge badge-neutral">Aguardando relatos</span>
+              <span id="movementBadge" class="badge badge-neutral hidden"></span>
+              <span id="crowdingBadge" class="badge badge-outline hidden"></span>
+              <span id="rampBadge" class="badge badge-ramp hidden"></span>
+              <span id="ageLabel" class="muted-meta"></span>
+            </div>
+            <p id="heroSummary" class="hero-summary">
+              Nenhum estudante reportou o Circular ainda. Toque em <strong>"Onde?"</strong> ou <strong>"Vi o Circular!"</strong> para ativar a rede.
+            </p>
+            <div class="confidence-wrap" id="confidenceWrap">
+              <div class="confidence-bar" role="progressbar" id="confidenceBar" aria-label="Nível de confiança da posição" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="confidenceFill" class="confidence-fill" style="width:0%"></div>
+              </div>
+              <span id="confidenceText" class="confidence-text"></span>
+            </div>
+          </div>
+
+          <div class="hero-footer">
+            <button id="btnSpeakStatus" class="btn-speak" type="button" title="Ouvir situação atual em voz alta (Alt+O)">
+              🔊 Ouvir status
+            </button>
+            <button id="btnConfirmLatest" class="btn-confirm hidden" type="button">
+              ✅ +1 Também vi! <span id="confirmCount"></span>
+            </button>
+            <button id="btnShareWhatsApp" class="btn-whatsapp" type="button">
+              💬 WhatsApp
+            </button>
+          </div>
+
+          <!-- "Onde?" Demand Radar Strip -->
+          <div class="onde-strip" id="ondeStrip" role="status">
+            <span class="onde-pulse" aria-hidden="true"></span>
+            <span id="ondeSummary">Ninguém perguntou "onde?" nos últimos 12 min.</span>
+          </div>
+        </article>
+
+        <!-- Beacon Live Banner (visible while transmitting) -->
+        <div id="beaconPanel" class="card beacon-panel hidden" role="status">
+          <div class="beacon-head">
+            <div>
+              <strong>📡 Modo "Estou no Circular" ativo</strong>
+              <p id="beaconMessage" class="beacon-msg">Obtendo GPS para validar sua posição na Transrural…</p>
+            </div>
+            <button id="btnStopBeacon" class="btn-danger-sm" type="button">Parar</button>
+          </div>
+        </div>
+
+        <!-- Primary Thumb-Zone 3 Actions -->
+        <div id="actionDock" class="action-dock" role="group" aria-label="Ações colaborativas principais">
+          <button id="btnOnde" class="action-btn action-onde" type="button" title="Perguntar onde está o Circular (Alt+1)">
+            <span class="action-ico" aria-hidden="true">❓</span>
+            <span class="action-title">Onde?</span>
+            <span class="action-sub">Avisar que espero</span>
+          </button>
+          <button id="btnSawBus" class="action-btn action-saw" type="button" title="Relatar que viu o Circular (Alt+2)">
+            <span class="action-ico" aria-hidden="true">👀</span>
+            <span class="action-title">Vi o Circular!</span>
+            <span class="action-sub">Relatar em 1 toque</span>
+          </button>
+          <button id="btnOnBoard" class="action-btn action-gps" type="button" aria-pressed="false" title="Compartilhar localização anônima dentro do ônibus">
+            <span class="action-ico" aria-hidden="true">📡</span>
+            <span class="action-title">Estou nele</span>
+            <span class="action-sub">GPS anônimo</span>
+          </button>
+        </div>
+
+        <!-- Content Tabs -->
+        <div class="tabs-bar" role="tablist" aria-label="Seções de informação do Circular">
+          <button id="tabBtn-stops" class="tab-btn active" data-tab="stops" type="button" role="tab" aria-selected="true" aria-controls="tab-stops">
+            🚏 Paradas <span id="stopsTabCount" class="tab-count">10</span>
+          </button>
+          <button id="tabBtn-feed" class="tab-btn" data-tab="feed" type="button" role="tab" aria-selected="false" aria-controls="tab-feed">
+            ⚡ Ao vivo <span id="feedCount" class="tab-count">0</span>
+          </button>
+          <button id="tabBtn-olheiros" class="tab-btn" data-tab="olheiros" type="button" role="tab" aria-selected="false" aria-controls="tab-olheiros">
+            🏆 Olheiros
+          </button>
+        </div>
+
+        <!-- Tab 1: Stops List -->
+        <div id="tab-stops" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtn-stops">
+          <div id="stopsList" class="stops-list"></div>
+        </div>
+
+        <!-- Tab 2: Live Feed -->
+        <div id="tab-feed" class="tab-pane" role="tabpanel" aria-labelledby="tabBtn-feed">
+          <div id="feedList" class="feed-list"></div>
+        </div>
+
+        <!-- Tab 3: Profile & Leaderboard -->
+        <div id="tab-olheiros" class="tab-pane" role="tabpanel" aria-labelledby="tabBtn-olheiros">
+          <div class="card profile-card">
+            <div class="profile-head">
+              <div class="avatar-circle" id="profileBadge" aria-hidden="true">🌱</div>
+              <div class="profile-info">
+                <div class="profile-title-row">
+                  <strong id="profileLevel">Calouro Atento</strong>
+                  <span class="xp-pill" id="profileXp">0 XP</span>
+                </div>
+                <div class="level-bar" aria-hidden="true"><div id="levelFill" class="level-fill" style="width:0%"></div></div>
+                <small id="levelHint" class="muted-meta">Faltam 40 XP para virar Olheiro da Rural</small>
+              </div>
+            </div>
+            <form id="nickForm" class="nick-form">
+              <label for="nickInput">Seu apelido (sem senha, só para o ranking)</label>
+              <div class="nick-row">
+                <input id="nickInput" type="text" maxlength="24" placeholder="Ex.: Galera de BCC, João do RU…" />
+                <button type="submit" class="btn-primary-sm">Salvar</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card leaderboard-card">
+            <h3>🏆 Olheiros da Rural</h3>
+            <p class="muted-meta">Quem mais ajuda a acabar com a espera no sol e na chuva.</p>
+            <div id="leaderboardList" class="leaderboard-list"></div>
+          </div>
+
+          <div class="card how-card">
+            <h3>🛡️ Como funciona sem Arduino?</h3>
+            <ul>
+              <li><strong>1 toque substitui o "onde?":</strong> quem vê o Circular marca a parada e todo o campus recebe na hora.</li>
+              <li><strong>Anti-trollagem:</strong> o modo GPS verifica precisão, rota da Transrural (4,1 km), velocidade real e consenso entre colegas.</li>
+              <li><strong>Acessibilidade real:</strong> além das opções visuais, voz e Libras no app, você também pode avisar se a <strong>rampa/elevador PCD</strong> do ônibus está funcionando.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Bottom Sheet Modal 1: Report Sighting or Operational Alert -->
+  <div id="reportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-sheet">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h2 id="modalTitle">👀 Vi o Circular!</h2>
+        <button id="btnCloseModal" class="btn-icon" type="button" aria-label="Fechar janela de relato">✕</button>
+      </div>
+
+      <div class="modal-mode-tabs" role="tablist" aria-label="Tipo de relato">
+        <button id="modeSightingBtn" class="seg-btn active" type="button" role="tab" aria-selected="true">🚌 Avistamento</button>
+        <button id="modeAlertBtn" class="seg-btn" type="button" role="tab" aria-selected="false">⚠️ Problema / Aviso</button>
+      </div>
+
+      <!-- Sighting Form -->
+      <form id="sightingForm" class="modal-body">
+        <div class="field-group">
+          <label id="lblModalStop">Onde você viu o Circular?</label>
+          <div id="modalStopGrid" class="stop-chip-grid" role="radiogroup" aria-labelledby="lblModalStop"></div>
+        </div>
+
+        <div class="field-group">
+          <label id="lblStatus">Situação agora (o Circular costuma esperar ~10 min nas paradas)</label>
+          <div class="choice-row" role="radiogroup" aria-labelledby="lblStatus">
+            <button type="button" class="choice-chip active" data-status="parado" aria-pressed="true">🅿️ Parado no ponto (~10 min)</button>
+            <button type="button" class="choice-chip" data-status="passou" aria-pressed="false">💨 Em movimento / saiu</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label id="lblCrowd">Lotação (símbolo + cor)</label>
+          <div class="choice-row" role="radiogroup" aria-labelledby="lblCrowd">
+            <button type="button" class="crowd-chip active" data-crowd="tranquilo" aria-pressed="true">● Tranquilo</button>
+            <button type="button" class="crowd-chip" data-crowd="enchendo" aria-pressed="false">▲ Enchendo</button>
+            <button type="button" class="crowd-chip" data-crowd="lotado" aria-pressed="false">■ Lotado</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label id="lblRamp">♿ Acessibilidade do veículo (rampa / elevador PCD)</label>
+          <div class="choice-row" role="radiogroup" aria-labelledby="lblRamp">
+            <button type="button" class="ramp-chip active" data-ramp="" aria-pressed="true">Não observei</button>
+            <button type="button" class="ramp-chip" data-ramp="rampa_ok" aria-pressed="false">♿ Rampa OK</button>
+            <button type="button" class="ramp-chip" data-ramp="rampa_indisponivel" aria-pressed="false">⚠️ Indisponível</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="sightingNote">Observação rápida (opcional)</label>
+          <input id="sightingNote" type="text" maxlength="100" placeholder="Ex.: Indo sentido Zootecnia, motorista esperou 2 min" />
+        </div>
+
+        <button type="submit" class="btn-submit">Enviar avistamento (+15 XP)</button>
+      </form>
+
+      <!-- Operational Alert Form -->
+      <form id="alertForm" class="modal-body hidden">
+        <div class="field-group">
+          <label id="lblAlertKind">O que aconteceu?</label>
+          <div class="alert-kind-grid" role="radiogroup" aria-labelledby="lblAlertKind">
+            <button type="button" class="alert-kind-chip active" data-kind="quebrou" aria-pressed="true">🔧 Ônibus quebrou</button>
+            <button type="button" class="alert-kind-chip" data-kind="bloqueio" aria-pressed="false">🚗 Carro bloqueando a via</button>
+            <button type="button" class="alert-kind-chip" data-kind="sem_circular" aria-pressed="false">⛔ Sem circular rodando</button>
+            <button type="button" class="alert-kind-chip" data-kind="normalizou" aria-pressed="false">✅ Voltou a rodar</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="alertStopSelect">Local aproximado</label>
+          <select id="alertStopSelect"></select>
+        </div>
+
+        <div class="field-group">
+          <label for="alertNote">Detalhes (opcional)</label>
+          <input id="alertNote" type="text" maxlength="120" placeholder="Ex.: Carro estacionado na curva perto da Biblioteca" />
+        </div>
+
+        <button type="submit" class="btn-submit btn-submit-warn">Publicar aviso para o campus (+12 XP)</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Dedicated Accessibility Settings Drawer -->
+  <div id="a11yModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="a11yModalTitle">
+    <div class="modal-sheet modal-sheet-a11y">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h2 id="a11yModalTitle">♿ Opções de Acessibilidade</h2>
+        <button id="btnCloseA11y" class="btn-icon" type="button" aria-label="Fechar opções de acessibilidade">✕</button>
+      </div>
+
+      <p class="a11y-intro">
+        Personalize o <strong>Circular Rural</strong> para o seu conforto visual, motor, auditivo ou de leitura. Suas preferências ficam salvas neste aparelho.
+      </p>
+
+      <div class="a11y-section">
+        <label id="lblFontScale" class="a11y-section-label">🔤 Tamanho do texto</label>
+        <div class="font-scale-group" role="radiogroup" aria-labelledby="lblFontScale">
+          <button type="button" class="scale-btn" data-scale="100" aria-pressed="true">A<small>100%</small></button>
+          <button type="button" class="scale-btn" data-scale="115" aria-pressed="false">A+<small>115%</small></button>
+          <button type="button" class="scale-btn" data-scale="130" aria-pressed="false">A++<small>130%</small></button>
+          <button type="button" class="scale-btn" data-scale="150" aria-pressed="false">A+++<small>150%</small></button>
+        </div>
+      </div>
+
+      <div class="a11y-list">
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblHighContrast">◐ Alto Contraste (WCAG AAA)</strong>
+            <span>Cores e bordas reforçadas para baixa visão ou sol forte na parada.</span>
+          </div>
+          <button type="button" id="swHighContrast" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblHighContrast"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblColorblind">🎨 Paleta para Daltonismo</strong>
+            <span>Substitui pares verde/vermelho por paleta segura + símbolos distintos (● ▲ ■).</span>
+          </div>
+          <button type="button" id="swColorblind" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblColorblind"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblEasyRead">📖 Leitura Facilitada (Dislexia / Baixa Visão)</strong>
+            <span>Usa fonte Atkinson Hyperlegible com maior espaçamento entre letras e linhas.</span>
+          </div>
+          <button type="button" id="swEasyRead" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblEasyRead"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblLargeTargets">👆 Botões Grandes & Modo Foco</strong>
+            <span>Alvos de toque ampliados (≥ 56 px) para acessibilidade motora e uso com uma mão.</span>
+          </div>
+          <button type="button" id="swLargeTargets" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblLargeTargets"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblReducedMotion">⏸️ Reduzir Animações</strong>
+            <span>Desativa pulsos, transições e movimentos automáticos do mapa.</span>
+          </div>
+          <button type="button" id="swReducedMotion" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblReducedMotion"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblAutoSpeak">🔊 Anunciar atualizações em voz alta</strong>
+            <span>Lê automaticamente novos relatos e avisa quando o Circular chegar perto da sua parada.</span>
+          </div>
+          <button type="button" id="swAutoSpeak" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblAutoSpeak"></button>
+        </div>
+
+        <div class="a11y-row">
+          <div class="a11y-row-text">
+            <strong id="lblVLibras">🤟 Tradutor em Libras (VLibras Gov.br)</strong>
+            <span>Ativa o avatar oficial de tradução para Língua Brasileira de Sinais sob demanda.</span>
+          </div>
+          <button type="button" id="swVLibras" class="switch-btn" role="switch" aria-checked="false" aria-labelledby="lblVLibras"></button>
+        </div>
+      </div>
+
+      <div class="a11y-quick-actions">
+        <button id="btnA11ySpeakNow" class="btn-submit" type="button">🔊 Ouvir onde está o Circular agora</button>
+        <div class="a11y-footer-row">
+          <button id="btnA11ySwitchLine" class="btn-chip" type="button">⚡ Abrir Linha Rápida (Texto)</button>
+          <button id="btnA11yReset" class="btn-chip" type="button">↺ Restaurar padrão</button>
+        </div>
+      </div>
+
+      <div class="a11y-shortcuts">
+        <strong>⌨️ Atalhos de teclado:</strong>
+        <span><kbd>Alt</kbd>+<kbd>A</kbd> Acessibilidade</span> ·
+        <span><kbd>Alt</kbd>+<kbd>O</kbd> Ouvir status</span> ·
+        <span><kbd>Alt</kbd>+<kbd>1</kbd> Onde?</span> ·
+        <span><kbd>Alt</kbd>+<kbd>2</kbd> Vi o Circular</span> ·
+        <span><kbd>Esc</kbd> Fechar</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- On-Demand Brazilian Federal Government VLibras Widget Container -->
+  <div id="vlibrasHost" class="hidden">
+    <div vw class="enabled">
+      <div vw-access-button class="active"></div>
+      <div vw-plugin-wrapper>
+        <div class="vw-plugin-top-wrapper"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="/js/app.js?v=6"></script>
+</body>
+</html>

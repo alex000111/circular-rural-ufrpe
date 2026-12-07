@@ -1,0 +1,14 @@
+{
+  "name": "circular-rural-ufrpe",
+  "version": "1.0.0",
+  "description": "PWA colaborativo (crowdsourcing sem hardware) para acompanhar o Circular da UFRPE - Campus Dois Irmãos em tempo real.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
