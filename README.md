@@ -1,6 +1,8 @@
-# 🚌 Circular Rural — UFRPE (Campus Dois Irmãos)
+# 🚌 Onde? — Circular UFRPE (Campus Dois Irmãos)
 
-Aplicação web instalável (**PWA**) de rastreamento colaborativo (*crowdsourcing* sem hardware embarcado) para o ônibus **Circular da UFRPE — Campus Dois Irmãos (Recife/PE)**.
+![Onde? — Circular UFRPE](public/img/onde-hero-ufrpe.jpg)
+
+Aplicação web instalável (**PWA**) de rastreamento colaborativo (*crowdsourcing* sem hardware embarcado) para o ônibus **Circular da UFRPE — Campus Dois Irmãos (Recife/PE)** — batizada de **"Onde?"** em referência à pergunta mais enviada pelos estudantes nos grupos de WhatsApp da Rural.
 
 Construída com metodologia baseada em evidências (**REA — Reverse Engineer Anything** sobre referências reais de campi + boas práticas open-source do `TMAn1An/bustracker`) para substituir o *"onde?"* manual no grupo do WhatsApp por um mapa vivo alimentado pelos próprios estudantes.
 

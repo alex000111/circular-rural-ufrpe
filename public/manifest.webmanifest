@@ -1,14 +1,26 @@
 {
-  "name": "Circular Rural — UFRPE",
-  "short_name": "Circular UFRPE",
+  "name": "Onde? — Circular UFRPE",
+  "short_name": "Onde?",
   "description": "Acompanhe o ônibus Circular da UFRPE (Campus Dois Irmãos) em tempo real com ajuda dos estudantes.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0b2e1f",
+  "background_color": "#f7f9f6",
   "theme_color": "#0f5132",
   "lang": "pt-BR",
   "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/icons/icon.svg",
       "sizes": "any",

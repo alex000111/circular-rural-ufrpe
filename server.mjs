@@ -39,6 +39,8 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.ico': 'image/x-icon'
 };
 
@@ -750,7 +752,7 @@ export function createCircularServer({
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const instance = createCircularServer();
   instance.start().then(addr => {
-    console.log(`\n🚌 Circular Rural — UFRPE (Dois Irmãos) rodando!`);
+    console.log(`\n🚌 Onde? — Circular UFRPE (Dois Irmãos) rodando!`);
     console.log(`   Local:   http://localhost:${addr.port}`);
     console.log(`   API:     http://localhost:${addr.port}/api/state`);
     console.log(`   Stream:  http://localhost:${addr.port}/api/stream\n`);

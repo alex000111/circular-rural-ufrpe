@@ -1,23 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f5132"/>
-      <stop offset="100%" stop-color="#198754"/>
-    </linearGradient>
-    <linearGradient id="sun" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="pinGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#fbbf24"/>
       <stop offset="100%" stop-color="#f59e0b"/>
     </linearGradient>
+    <linearGradient id="winDark" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0f295c"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="176" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="18" stroke-dasharray="28 16"/>
-  <rect x="136" y="138" width="240" height="218" rx="38" fill="#ffffff"/>
-  <rect x="160" y="168" width="192" height="92" rx="18" fill="#0f5132"/>
-  <rect x="196" y="148" width="120" height="10" rx="5" fill="#d1fae5"/>
-  <circle cx="188" cy="306" r="18" fill="url(#sun)"/>
-  <circle cx="324" cy="306" r="18" fill="url(#sun)"/>
-  <rect x="166" y="352" width="38" height="28" rx="10" fill="#062c1b"/>
-  <rect x="308" y="352" width="38" height="28" rx="10" fill="#062c1b"/>
-  <circle cx="384" cy="128" r="44" fill="url(#sun)"/>
-  <path d="M384 106v44M362 128h44" stroke="#0b2e1f" stroke-width="10" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="#f7f9f6"/>
+  <!-- White UFRPE micro-bus -->
+  <g stroke="#0f2d1e" stroke-width="14" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M108 194 H352 C378 194 402 222 414 268 C421 294 422 320 416 334 C412 343 402 346 390 346 H104 C90 346 82 336 82 322 V236 C82 208 94 194 108 194 Z" fill="#ffffff"/>
+    <!-- Windows -->
+    <rect x="104" y="218" width="48" height="52" rx="6" fill="#102a5c"/>
+    <rect x="158" y="218" width="54" height="52" rx="5" fill="#1d4ed8"/>
+    <rect x="218" y="218" width="54" height="52" rx="5" fill="#1d4ed8"/>
+    <rect x="278" y="218" width="54" height="52" rx="5" fill="#1d4ed8"/>
+    <path d="M338 218 H366 C380 218 394 242 400 274 C402 283 396 287 386 286 C368 284 356 272 338 270 Z" fill="#0f295c"/>
+    <!-- Wheels -->
+    <circle cx="168" cy="346" r="32" fill="#0f2d1e"/>
+    <circle cx="168" cy="346" r="12" fill="#ffffff" stroke="none"/>
+    <circle cx="348" cy="346" r="32" fill="#0f2d1e"/>
+    <circle cx="348" cy="346" r="12" fill="#ffffff" stroke="none"/>
+  </g>
+  <!-- Amber GPS "?" pin -->
+  <path d="M388 94 C350 94 320 124 320 162 C320 206 388 262 388 262 C388 262 456 206 456 162 C456 124 426 94 388 94 Z" fill="url(#pinGrad)"/>
+  <path d="M366 146 C366 131 376 122 389 122 C402 122 411 130 411 142 C411 153 404 159 396 164 C390 168 388 172 388 179" fill="none" stroke="#0f2d1e" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="388" cy="202" r="10" fill="#0f2d1e"/>
 </svg>

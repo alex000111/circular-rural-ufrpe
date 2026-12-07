@@ -1,8 +1,8 @@
-const CACHE_NAME = 'circular-rural-ufrpe-v7';
+const CACHE_NAME = 'onde-circular-ufrpe-v8';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/css/app.css?v=5',
+  '/css/app.css?v=6',
   '/js/app.js?v=6',
   '/js/sync.js',
   '/js/a11y.js',
@@ -11,7 +11,9 @@ const SHELL_ASSETS = [
   '/shared/internal-router.js',
   '/shared/geo-engine.js',
   '/manifest.webmanifest',
-  '/icons/icon.svg'
+  '/icons/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png'
 ];
 
 self.addEventListener('install', event => {
