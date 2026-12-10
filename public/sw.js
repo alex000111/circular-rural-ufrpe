@@ -1,9 +1,9 @@
-const CACHE_NAME = 'onde-circular-ufrpe-v9';
+const CACHE_NAME = 'onde-circular-ufrpe-v17';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/css/app.css?v=7',
-  '/js/app.js?v=6',
+  '/css/app.css?v=14',
+  '/js/app.js?v=14',
   '/js/sync.js',
   '/js/a11y.js',
   '/shared/ufrpe-route.js',

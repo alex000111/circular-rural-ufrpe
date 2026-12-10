@@ -15,9 +15,14 @@ import {
 import {
   LIMITS,
   XP_RULES,
+  REWARDS_CATALOG,
+  levelForXp,
+  validateDisplayName,
+  deriveInstitutionalName,
   prepareLoopRoute,
   pointAtDistance,
   recifeClock,
+  getHistoricalSlotKey,
   partitionStopsByShift,
   validateBeaconFix,
   computeBusSnapshot
@@ -48,8 +53,35 @@ export function createCircularServer({
   dataFile = STATE_FILE,
   routeFile = ROUTE_MODULE_FILE,
   persistRouteFile = true,
+  adminKey = process.env.ONDE_ADMIN_KEY || '',
+  adminEmails = process.env.ONDE_ADMIN_EMAILS || '',
   port = Number(process.env.PORT || 3456)
 } = {}) {
+  const adminEmailSet = new Set(
+    String(adminEmails || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  function resolveAdminKey() {
+    if (adminKey && String(adminKey).trim()) return String(adminKey).trim();
+    if (!dataFile) return crypto.randomBytes(12).toString('hex');
+    const keyFile = path.join(path.dirname(dataFile), 'admin.key');
+    try {
+      if (fs.existsSync(keyFile)) {
+        const saved = fs.readFileSync(keyFile, 'utf8').trim();
+        if (saved.length >= 8) return saved;
+      }
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+      const generated = `ADMIN-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      fs.writeFileSync(keyFile, `${generated}\n`, { encoding: 'utf8', mode: 0o600 });
+      return generated;
+    } catch {
+      return `ADMIN-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    }
+  }
+  const serverAdminKey = resolveAdminKey();
   let routeConfig = {
     campus: { ...UFRPE_CAMPUS },
     stops: UFRPE_STOPS.map(s => ({ ...s })),
@@ -166,7 +198,11 @@ export function createCircularServer({
       beacons: [],
       ondePings: [],
       alerts: [],
+      feedbacks: [],
+      history: {},
       contributors: {},
+      accounts: {},
+      sessions: {},
       demoActive: false
     };
   }
@@ -200,6 +236,128 @@ export function createCircularServer({
     state.beacons = state.beacons.filter(b => now - b.lastTs <= LIMITS.BEACON_TTL_MS);
     state.ondePings = state.ondePings.filter(p => now - p.ts <= LIMITS.ONDE_TTL_MS).slice(-100);
     state.alerts = state.alerts.filter(a => now - a.ts <= LIMITS.ALERT_TTL_MS).slice(-40);
+    state.feedbacks = (state.feedbacks || []).filter(f => now - f.ts <= 35 * 60 * 1000).slice(-40);
+    if (!state.history || typeof state.history !== 'object') state.history = {};
+    if (!state.accounts || typeof state.accounts !== 'object') state.accounts = {};
+    if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
+  }
+
+  function normalizeEmail(raw) {
+    return String(raw || '').trim().toLowerCase().slice(0, 96);
+  }
+
+  function isValidEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  }
+
+  function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+    const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
+    return { salt, hash };
+  }
+
+  function verifyPassword(password, salt, expectedHash) {
+    if (!salt || !expectedHash) return false;
+    const derived = crypto.scryptSync(String(password), salt, 32);
+    const expected = Buffer.from(expectedHash, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  }
+
+  function findAccountByToken(token) {
+    if (!token || !state.sessions) return null;
+    const email = state.sessions[String(token).trim()];
+    if (!email) return null;
+    return state.accounts?.[email] || null;
+  }
+
+  function findAccountByDevice(deviceId) {
+    if (!deviceId || !state.accounts) return null;
+    return Object.values(state.accounts).find(a => Array.isArray(a.deviceIds) && a.deviceIds.includes(deviceId)) || null;
+  }
+
+  function syncAccountContributor(account) {
+    const existing = state.contributors[account.id] || {};
+    state.contributors[account.id] = {
+      ...existing,
+      deviceId: account.id,
+      nickname: account.nickname,
+      xp: account.xp || 0,
+      reports: account.reports || 0,
+      badges: account.badges || [],
+      isUfrpeEmail: Boolean(account.isUfrpeEmail),
+      lastSeen: Date.now()
+    };
+  }
+
+  function isAccountAdmin(account) {
+    if (!account) return false;
+    return account.role === 'admin' || adminEmailSet.has(String(account.email || '').toLowerCase());
+  }
+
+  function isValidAdminKey(rawKey) {
+    if (!rawKey || !serverAdminKey) return false;
+    const a = Buffer.from(String(rawKey).trim());
+    const b = Buffer.from(serverAdminKey);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  function publicAccountView(account) {
+    if (!account) return null;
+    const sorted = Object.values(state.contributors || {}).sort((a, b) => (b.xp || 0) - (a.xp || 0));
+    const rankIdx = sorted.findIndex(c => c.deviceId === account.id);
+    const isAdmin = isAccountAdmin(account);
+    return {
+      id: account.id,
+      email: account.email,
+      nickname: account.nickname,
+      course: account.course || '',
+      isUfrpeEmail: Boolean(account.isUfrpeEmail),
+      isAdmin,
+      role: isAdmin ? 'admin' : 'student',
+      xp: account.xp || 0,
+      pointsBalance: account.pointsBalance || 0,
+      reports: account.reports || 0,
+      badges: isAdmin && !(account.badges || []).includes('🛡️ Admin')
+        ? ['🛡️ Admin', ...(account.badges || [])]
+        : (account.badges || []),
+      redemptions: (account.redemptions || []).slice(0, 25),
+      level: levelForXp(account.xp || 0),
+      rank: rankIdx >= 0 ? rankIdx + 1 : null,
+      createdAt: account.createdAt
+    };
+  }
+
+  function recordHistorySample(now, { crowding = null, loopMin = null } = {}) {
+    const slotKey = getHistoricalSlotKey(recifeClock(now));
+    if (!state.history[slotKey]) {
+      state.history[slotKey] = {
+        crowding: { tranquilo: 0, enchendo: 0, lotado: 0 },
+        tripSamples: 0,
+        loopMinSum: 0
+      };
+    }
+    const slot = state.history[slotKey];
+    if (crowding && slot.crowding[crowding] != null) {
+      slot.crowding[crowding] += 1;
+    }
+    if (typeof loopMin === 'number' && loopMin >= 15 && loopMin <= 90) {
+      slot.tripSamples += 1;
+      slot.loopMinSum += Math.round(loopMin);
+    }
+  }
+
+  function recordTrustOutcome(authorDeviceId, authorNickname, outcome) {
+    if (!authorDeviceId) return;
+    const cur = state.contributors[authorDeviceId] || {
+      deviceId: authorDeviceId,
+      nickname: sanitizeNick(authorNickname),
+      xp: 0,
+      reports: 0,
+      confirmedCount: 0,
+      dismissedCount: 0
+    };
+    if (outcome === 'confirmed') cur.confirmedCount = (cur.confirmedCount || 0) + 1;
+    if (outcome === 'dismissed') cur.dismissedCount = (cur.dismissedCount || 0) + 1;
+    state.contributors[authorDeviceId] = cur;
   }
 
   function checkRateLimit(key, minGapMs = 2500) {
@@ -210,9 +368,11 @@ export function createCircularServer({
     return true;
   }
 
-  function sanitizeNick(raw) {
+  function sanitizeNick(raw, opts = {}) {
     const cleaned = String(raw || '').trim().replace(/[<>"'`]/g, '').slice(0, 24);
-    return cleaned || 'Estudante Rural';
+    if (!cleaned) return 'Estudante Rural';
+    const check = validateDisplayName(cleaned, opts);
+    return check.ok ? check.value : 'Estudante Rural';
   }
 
   function sanitizeDeviceId(raw) {
@@ -220,12 +380,21 @@ export function createCircularServer({
     return cleaned || `anon_${crypto.randomBytes(6).toString('hex')}`;
   }
 
-  function awardXp(deviceId, nickname, action) {
+  function awardXp(deviceId, nickname, action, accountToken = null) {
     const delta = XP_RULES[action] || 0;
     if (!delta) return 0;
-    const cur = state.contributors[deviceId] || { deviceId, nickname: sanitizeNick(nickname), xp: 0, reports: 0 };
+    const linked = findAccountByToken(accountToken) || findAccountByDevice(deviceId);
+    if (linked) {
+      linked.xp = (linked.xp || 0) + delta;
+      linked.pointsBalance = (linked.pointsBalance || 0) + delta;
+      if (action !== 'onde' && action !== 'whatsapp_share') linked.reports = (linked.reports || 0) + 1;
+      syncAccountContributor(linked);
+      return delta;
+    }
+    const cur = state.contributors[deviceId] || { deviceId, nickname: sanitizeNick(nickname), xp: 0, pointsBalance: 0, reports: 0 };
     cur.nickname = sanitizeNick(nickname || cur.nickname);
     cur.xp += delta;
+    cur.pointsBalance = (cur.pointsBalance || 0) + delta;
     if (action !== 'onde' && action !== 'whatsapp_share') cur.reports += 1;
     cur.lastSeen = Date.now();
     state.contributors[deviceId] = cur;
@@ -415,10 +584,248 @@ export function createCircularServer({
     }
 
     const deviceId = sanitizeDeviceId(body.deviceId);
-    const nickname = sanitizeNick(body.nickname);
+    const accountToken = typeof body.accountToken === 'string' ? body.accountToken.trim() : null;
+    const activeAccount = findAccountByToken(accountToken);
+    const nickname = activeAccount ? activeAccount.nickname : sanitizeNick(body.nickname);
     pruneState(now);
     const ctx = activeContext(now);
     const prepared = ctx.prepared;
+
+    // 0a. Optional Student Account Registration (with @ufrpe.br pairing, strict name moderation & +20 pts bonus)
+    if (url.pathname === '/api/auth/register') {
+      const email = normalizeEmail(body.email);
+      const password = String(body.password || '');
+      const course = String(body.course || '').trim().replace(/[<>"'`]/g, '').slice(0, 48);
+
+      if (!isValidEmail(email)) {
+        return sendJson(res, 400, { error: 'Informe um e-mail válido (ex.: nome@ufrpe.br).' });
+      }
+      const rawNick = String(body.nickname || '').trim() || deriveInstitutionalName(email);
+      const nameCheck = validateDisplayName(rawNick, { email });
+      if (!nameCheck.ok) {
+        return sendJson(res, 400, { error: nameCheck.error, suggestedName: nameCheck.suggestedName || '' });
+      }
+      const nick = nameCheck.value;
+      if (password.length < 6) {
+        return sendJson(res, 400, { error: 'A senha precisa ter pelo menos 6 caracteres.' });
+      }
+      if (state.accounts[email]) {
+        return sendJson(res, 409, { error: 'Este e-mail já está cadastrado. Use a aba Entrar!' });
+      }
+
+      const { salt, hash } = hashPassword(password);
+      const isUfrpeEmail = /(@|\.)ufrpe\.br$/i.test(email);
+      const guest = state.contributors[deviceId];
+      const migratedXp = guest?.xp || 0;
+      const migratedReports = guest?.reports || 0;
+      const welcomeBonus = 20;
+
+      const account = {
+        id: `acc_${crypto.randomBytes(6).toString('hex')}`,
+        email,
+        nickname: nick,
+        course,
+        isUfrpeEmail,
+        role: adminEmailSet.has(email) ? 'admin' : 'student',
+        salt,
+        passwordHash: hash,
+        xp: migratedXp + welcomeBonus,
+        pointsBalance: (guest?.pointsBalance ?? migratedXp) + welcomeBonus,
+        reports: migratedReports,
+        badges: isUfrpeEmail ? ['🎓 UFRPE'] : [],
+        redemptions: [],
+        deviceIds: [deviceId],
+        createdAt: now
+      };
+      state.accounts[email] = account;
+      if (guest) delete state.contributors[deviceId];
+      syncAccountContributor(account);
+
+      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
+      state.sessions[token] = email;
+      saveState();
+      broadcast();
+      return sendJson(res, 200, {
+        ok: true,
+        token,
+        welcomeBonus,
+        account: publicAccountView(account),
+        snapshot: getSnapshot(now)
+      });
+    }
+
+    // 0b. Student Account Login
+    if (url.pathname === '/api/auth/login') {
+      const email = normalizeEmail(body.email);
+      const password = String(body.password || '');
+      const account = state.accounts[email];
+      if (!account || !verifyPassword(password, account.salt, account.passwordHash)) {
+        return sendJson(res, 401, { error: 'E-mail ou senha incorretos.' });
+      }
+      if (!account.deviceIds.includes(deviceId)) account.deviceIds.push(deviceId);
+      // Merge any unlinked guest points from this device into the account cleanly
+      const guest = state.contributors[deviceId];
+      if (guest && guest.xp > 0) {
+        account.xp += guest.xp;
+        account.pointsBalance += (guest.pointsBalance ?? guest.xp);
+        account.reports += (guest.reports || 0);
+        delete state.contributors[deviceId];
+        syncAccountContributor(account);
+      }
+      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
+      state.sessions[token] = email;
+      saveState();
+      broadcast();
+      return sendJson(res, 200, {
+        ok: true,
+        token,
+        account: publicAccountView(account),
+        snapshot: getSnapshot(now)
+      });
+    }
+
+    // 0c. Logout
+    if (url.pathname === '/api/auth/logout') {
+      if (accountToken && state.sessions[accountToken]) {
+        delete state.sessions[accountToken];
+        saveState();
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 0d. Fetch current student account & score dashboard
+    if (url.pathname === '/api/account/me') {
+      if (!activeAccount) {
+        return sendJson(res, 200, {
+          ok: true,
+          authenticated: false,
+          account: null,
+          rewardsCatalog: REWARDS_CATALOG
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: true,
+        account: publicAccountView(activeAccount),
+        rewardsCatalog: REWARDS_CATALOG
+      });
+    }
+
+    // 0e. Redeem points for community badge or verifiable UFRPE pilot voucher
+    if (url.pathname === '/api/rewards/redeem') {
+      if (!activeAccount) {
+        return sendJson(res, 401, { error: 'Entre ou crie sua conta grátis para resgatar recompensas.' });
+      }
+      const reward = REWARDS_CATALOG.find(r => r.id === body.rewardId);
+      if (!reward) return sendJson(res, 404, { error: 'Recompensa não encontrada.' });
+
+      const alreadyOwned = (activeAccount.redemptions || []).some(r => r.rewardId === reward.id);
+      if (!reward.repeatable && alreadyOwned) {
+        return sendJson(res, 400, { error: 'Você já desbloqueou esta recompensa no seu perfil!' });
+      }
+      if ((activeAccount.pointsBalance || 0) < reward.cost) {
+        const missing = reward.cost - (activeAccount.pointsBalance || 0);
+        return sendJson(res, 400, { error: `Faltam ${missing} pts para resgatar "${reward.title}".` });
+      }
+
+      activeAccount.pointsBalance -= reward.cost;
+      const code = `ONDE-UFRPE-${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const note = String(body.note || '').trim().replace(/[<>"'`]/g, '').slice(0, 140);
+      const redemption = {
+        id: `rd_${crypto.randomBytes(4).toString('hex')}`,
+        code,
+        rewardId: reward.id,
+        title: reward.title,
+        icon: reward.icon,
+        cost: reward.cost,
+        tag: reward.tag,
+        note,
+        redeemedAt: now,
+        status: reward.category === 'comunidade' ? 'ativo' : 'voucher_emitido'
+      };
+      activeAccount.redemptions = activeAccount.redemptions || [];
+      activeAccount.redemptions.unshift(redemption);
+
+      activeAccount.badges = activeAccount.badges || [];
+      if (reward.id === 'selo_transrural' && !activeAccount.badges.includes('🏅 Embaixador')) {
+        activeAccount.badges.push('🏅 Embaixador');
+      }
+      if (reward.id === 'moldura_ufrpe' && !activeAccount.badges.includes('✨ Ouro UFRPE')) {
+        activeAccount.badges.push('✨ Ouro UFRPE');
+      }
+      syncAccountContributor(activeAccount);
+      saveState();
+      broadcast();
+      return sendJson(res, 200, {
+        ok: true,
+        redemption,
+        account: publicAccountView(activeAccount),
+        snapshot: getSnapshot(now)
+      });
+    }
+
+    // 0f. Promote logged-in team member OR log in directly as Administrator (works logged in OR logged out!)
+    if (url.pathname === '/api/admin/unlock' || url.pathname === '/api/admin/login') {
+      if (!checkRateLimit(`admin:${deviceId}`, 2500)) {
+        return sendJson(res, 429, { error: 'Aguarde alguns segundos antes de tentar novamente.' });
+      }
+      if (!isValidAdminKey(body.adminKey)) {
+        return sendJson(res, 403, { error: 'Chave de administrador inválida.' });
+      }
+
+      if (activeAccount) {
+        activeAccount.role = 'admin';
+        activeAccount.badges = activeAccount.badges || [];
+        if (!activeAccount.badges.includes('🛡️ Admin')) {
+          activeAccount.badges.unshift('🛡️ Admin');
+        }
+        syncAccountContributor(activeAccount);
+        saveState();
+        broadcast();
+        return sendJson(res, 200, {
+          ok: true,
+          token: accountToken,
+          account: publicAccountView(activeAccount),
+          snapshot: getSnapshot(now)
+        });
+      }
+
+      // Direct Admin session when logged out (no need to register a student account first!)
+      const adminEmail = 'admin@onde.ufrpe.br';
+      if (!state.accounts[adminEmail]) {
+        const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
+        state.accounts[adminEmail] = {
+          id: 'acc_admin_ufrpe',
+          email: adminEmail,
+          nickname: 'Equipe Admin UFRPE',
+          course: 'Coordenação · Onde? UFRPE',
+          isUfrpeEmail: true,
+          role: 'admin',
+          salt,
+          passwordHash: hash,
+          xp: 0,
+          pointsBalance: 0,
+          reports: 0,
+          badges: ['🛡️ Admin', '🎓 UFRPE'],
+          redemptions: [],
+          deviceIds: [deviceId],
+          createdAt: now
+        };
+      }
+      const adminAcc = state.accounts[adminEmail];
+      adminAcc.role = 'admin';
+      if (!adminAcc.deviceIds.includes(deviceId)) adminAcc.deviceIds.push(deviceId);
+      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
+      state.sessions[token] = adminEmail;
+      saveState();
+      broadcast();
+      return sendJson(res, 200, {
+        ok: true,
+        token,
+        account: publicAccountView(adminAcc),
+        snapshot: getSnapshot(now)
+      });
+    }
 
     // 1. Report sighting ("Vi o Circular aqui!")
     if (url.pathname === '/api/sighting') {
@@ -446,31 +853,87 @@ export function createCircularServer({
         deviceId,
         nickname,
         ts: now,
-        confirmations: []
+        confirmations: [],
+        dismissals: []
       };
       state.sightings.unshift(sighting);
-      const xpEarned = awardXp(deviceId, nickname, 'sighting');
+      if (crowding) recordHistorySample(now, { crowding });
+      const xpEarned = awardXp(deviceId, nickname, 'sighting', accountToken);
       saveState();
       broadcast();
-      return sendJson(res, 200, { ok: true, sighting, xpEarned, snapshot: getSnapshot(now) });
+      return sendJson(res, 200, { ok: true, sighting, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
     }
 
-    // 2. Peer confirmation ("+1 Também vi!")
+    // 2. Peer confirmation ("👍 Ainda está lá / +1 Também vi!")
     if (url.pathname === '/api/confirm') {
       const target = state.sightings.find(s => s.id === body.sightingId);
       if (!target) return sendJson(res, 404, { error: 'Relato não encontrado ou já expirou.' });
       if (target.deviceId === deviceId) {
         return sendJson(res, 400, { error: 'Você já enviou este relato; outros alunos podem confirmá-lo.' });
       }
+      target.confirmations = target.confirmations || [];
+      target.dismissals = (target.dismissals || []).filter(id => id !== deviceId);
       if (!target.confirmations.includes(deviceId)) {
         target.confirmations.push(deviceId);
-        const xpEarned = awardXp(deviceId, nickname, 'confirm');
+        recordTrustOutcome(target.deviceId, target.nickname, 'confirmed');
+        const xpEarned = awardXp(deviceId, nickname, 'confirm', accountToken);
         awardXp(target.deviceId, target.nickname, 'confirm');
         saveState();
         broadcast();
-        return sendJson(res, 200, { ok: true, confirmations: target.confirmations.length, xpEarned, snapshot: getSnapshot(now) });
+        return sendJson(res, 200, { ok: true, confirmations: target.confirmations.length, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
       }
       return sendJson(res, 200, { ok: true, confirmations: target.confirmations.length, xpEarned: 0, snapshot: getSnapshot(now) });
+    }
+
+    // 2b. Waze-style bilateral dismissal ("💨 Já saiu / Não está mais lá")
+    if (url.pathname === '/api/dismiss') {
+      const target = state.sightings.find(s => s.id === body.sightingId);
+      if (!target) return sendJson(res, 404, { error: 'Relato não encontrado ou já expirou.' });
+      target.dismissals = target.dismissals || [];
+      target.confirmations = (target.confirmations || []).filter(id => id !== deviceId);
+      if (!target.dismissals.includes(deviceId)) {
+        target.dismissals.push(deviceId);
+        // Only count toward author's silent trust score when a different peer contradicts an older/wrong report
+        if (target.deviceId !== deviceId && now - target.ts < 5 * 60 * 1000 && target.status !== 'parado') {
+          recordTrustOutcome(target.deviceId, target.nickname, 'dismissed');
+        } else if (target.deviceId !== deviceId && target.dismissals.length >= 2) {
+          recordTrustOutcome(target.deviceId, target.nickname, 'dismissed');
+        }
+        const xpEarned = awardXp(deviceId, nickname, 'dismiss', accountToken);
+        saveState();
+        broadcast();
+        return sendJson(res, 200, { ok: true, dismissals: target.dismissals.length, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
+      }
+      return sendJson(res, 200, { ok: true, dismissals: target.dismissals.length, xpEarned: 0, snapshot: getSnapshot(now) });
+    }
+
+    // 2c. Google Maps-style 1-tap post-trip crowding & wheelchair ramp feedback
+    if (url.pathname === '/api/feedback') {
+      if (!checkRateLimit(`fb:${deviceId}`, 4000)) {
+        return sendJson(res, 429, { error: 'Feedback já registrado há instantes. Obrigado!' });
+      }
+      const allowedCrowd = ['tranquilo', 'enchendo', 'lotado'];
+      const crowding = allowedCrowd.includes(body.crowding) ? body.crowding : null;
+      const allowedA11y = ['rampa_ok', 'rampa_indisponivel'];
+      const accessibility = allowedA11y.includes(body.accessibility) ? body.accessibility : null;
+      if (!crowding && !accessibility) {
+        return sendJson(res, 400, { error: 'Selecione a lotação ou situação da rampa.' });
+      }
+      const feedback = {
+        id: `fb_${crypto.randomBytes(4).toString('hex')}`,
+        crowding,
+        accessibility,
+        deviceId,
+        nickname,
+        ts: now
+      };
+      state.feedbacks = state.feedbacks || [];
+      state.feedbacks.unshift(feedback);
+      if (crowding) recordHistorySample(now, { crowding });
+      const xpEarned = awardXp(deviceId, nickname, 'feedback', accountToken);
+      saveState();
+      broadcast();
+      return sendJson(res, 200, { ok: true, feedback, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
     }
 
     // 3. "Onde?" collaborative demand radar ping
@@ -489,10 +952,10 @@ export function createCircularServer({
         nickname,
         ts: now
       });
-      const xpEarned = awardXp(deviceId, nickname, 'onde');
+      const xpEarned = awardXp(deviceId, nickname, 'onde', accountToken);
       saveState();
       broadcast();
-      return sendJson(res, 200, { ok: true, xpEarned, snapshot: getSnapshot(now) });
+      return sendJson(res, 200, { ok: true, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
     }
 
     // 4. Operational alert (breakdown, blocked road, no bus, normalized)
@@ -516,10 +979,10 @@ export function createCircularServer({
         ts: now
       };
       state.alerts.unshift(alert);
-      const xpEarned = awardXp(deviceId, nickname, 'alert');
+      const xpEarned = awardXp(deviceId, nickname, 'alert', accountToken);
       saveState();
       broadcast();
-      return sendJson(res, 200, { ok: true, alert, xpEarned, snapshot: getSnapshot(now) });
+      return sendJson(res, 200, { ok: true, alert, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
     }
 
     // 5. Voluntary GPS Beacon ("Estou no Circular")
@@ -556,7 +1019,7 @@ export function createCircularServer({
         state.beacons = state.beacons.filter(b => b.deviceId !== deviceId);
         state.beacons.push(result.session);
         if (result.status === 'verified') {
-          xpEarned = awardXp(deviceId, nickname, 'beacon_tick');
+          xpEarned = awardXp(deviceId, nickname, 'beacon_tick', accountToken);
         }
         saveState();
         broadcast();
@@ -600,8 +1063,11 @@ export function createCircularServer({
       return sendJson(res, 200, { ok: true, mode: shiftMode, snapshot: getSnapshot(now) });
     }
 
-    // 8. Interactive Route & Stop Editor: preview 100% internal Transrural loop
+    // 8. Interactive Route & Stop Editor (ADMIN ONLY): preview 100% internal Transrural loop
     if (url.pathname === '/api/route/preview') {
+      if (!isAccountAdmin(activeAccount) && !isValidAdminKey(body.adminKey)) {
+        return sendJson(res, 403, { error: 'Acesso restrito: apenas administradores podem editar as paradas oficiais.' });
+      }
       try {
         const stops = normalizeRouteStops(body.stops);
         const { polyline, snapped } = buildRoadPolyline(stops, { snapToRoads: body.snapToRoads !== false });
@@ -618,8 +1084,11 @@ export function createCircularServer({
       }
     }
 
-    // 9. Interactive Route & Stop Editor: save official day + night internal loops permanently
+    // 9. Interactive Route & Stop Editor (ADMIN ONLY): save official day + night internal loops permanently
     if (url.pathname === '/api/route') {
+      if (!isAccountAdmin(activeAccount) && !isValidAdminKey(body.adminKey)) {
+        return sendJson(res, 403, { error: 'Acesso restrito: apenas administradores podem alterar a rota oficial.' });
+      }
       try {
         const stops = normalizeRouteStops(body.stops);
         const snapToRoads = body.snapToRoads !== false;
@@ -736,6 +1205,7 @@ export function createCircularServer({
   return {
     server,
     port,
+    adminKey: serverAdminKey,
     start: () =>
       new Promise(resolve => {
         server.listen(port, '0.0.0.0', () => resolve(server.address()));
@@ -755,6 +1225,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`\n🚌 Onde? — Circular UFRPE (Dois Irmãos) rodando!`);
     console.log(`   Local:   http://localhost:${addr.port}`);
     console.log(`   API:     http://localhost:${addr.port}/api/state`);
-    console.log(`   Stream:  http://localhost:${addr.port}/api/stream\n`);
+    console.log(`   Stream:  http://localhost:${addr.port}/api/stream`);
+    console.log(`   Admin:   chave salva em data/admin.key (ou configure ONDE_ADMIN_KEY / ONDE_ADMIN_EMAILS)\n`);
   });
 }

@@ -15,7 +15,11 @@ import {
   recifeClock,
   partitionStopsByShift,
   validateBeaconFix,
-  computeBusSnapshot
+  computeBusSnapshot,
+  kalmanStep1D,
+  computeTrustScore,
+  validateDisplayName,
+  deriveInstitutionalName
 } from '../public/shared/geo-engine.js';
 import { routeInternalCampusLoop } from '../public/shared/internal-router.js';
 import { createCircularServer } from '../server.mjs';
@@ -311,8 +315,281 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     }).then(r => r.json());
     assert.equal(confRes.ok, true);
     assert.equal(confRes.confirmations, 1);
+
+    // Waze bilateral dismiss ("Já saiu") on a parked sighting
+    const parkRes = await fetch(`${base}/api/sighting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'dev_lucas',
+        nickname: 'Lucas Agro',
+        stopId: 'cegoe',
+        status: 'parado',
+        crowding: 'tranquilo'
+      })
+    }).then(r => r.json());
+    assert.equal(parkRes.snapshot.bus.movementState, 'stopped');
+
+    const dismRes = await fetch(`${base}/api/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_maria', nickname: 'Maria Vet', sightingId: parkRes.sighting.id })
+    }).then(r => r.json());
+    assert.equal(dismRes.ok, true);
+    assert.equal(dismRes.dismissals, 1);
+    assert.equal(dismRes.snapshot.bus.departedByPeers, true);
+    assert.equal(dismRes.snapshot.bus.movementState, 'moving');
+    assert.ok(dismRes.snapshot.bus.confidence < parkRes.snapshot.bus.confidence, 'Dismissal must decay confidence');
+
+    // Google Maps 1-tap post-trip feedback updates live crowding/ramp & anonymous history
+    const fbRes = await fetch(`${base}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'dev_bia',
+        nickname: 'Bia Zootecnia',
+        crowding: 'lotado',
+        accessibility: 'rampa_indisponivel'
+      })
+    }).then(r => r.json());
+    assert.equal(fbRes.ok, true);
+    assert.equal(fbRes.xpEarned, 10);
+    assert.equal(fbRes.snapshot.bus.crowding, 'lotado');
+    assert.equal(fbRes.snapshot.bus.accessibility, 'rampa_indisponivel');
+    assert.ok(fbRes.snapshot.historical.observedSamples >= 1);
   } finally {
     await app.stop();
     if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
   }
+});
+
+test('Uber Kalman 1D smooths GPS jitter, computes ETA confidence ranges, and Waze Trust Score weights reporters', () => {
+  const prepared = prepareLoopRoute();
+  // 1. Kalman 1D reduces noisy ±30m GPS jitter along the campus loop
+  let kf = kalmanStep1D(null, 500, 0, 25, prepared.length);
+  const noisyOffsets = [28, -26, 24, -22, 18, -15];
+  let rawErrSum = 0;
+  let kfErrSum = 0;
+  for (let i = 1; i <= noisyOffsets.length; i++) {
+    const trueS = 500 + i * 24; // steady 4 m/s (14.4 km/h) every 6s
+    const measS = trueS + noisyOffsets[i - 1];
+    kf = kalmanStep1D(kf, measS, 6, 28, prepared.length);
+    rawErrSum += Math.abs(measS - trueS);
+    kfErrSum += Math.abs(kf.s - trueS);
+  }
+  assert.ok(kfErrSum < rawErrSum, `Kalman error (${kfErrSum.toFixed(1)}) should be lower than raw jitter (${rawErrSum.toFixed(1)})`);
+  assert.ok(kf.v > 1.5 && kf.v < 8, `Expected realistic smoothed velocity m/s, got ${kf.v}`);
+
+  // 2. Waze silent Trust Score rewards reliable peers and dampens repeatedly contradicted accounts
+  const trusted = computeTrustScore({ confirmedCount: 6, dismissedCount: 0 });
+  const neutral = computeTrustScore(null);
+  const unreliable = computeTrustScore({ confirmedCount: 0, dismissedCount: 5 });
+  assert.ok(trusted > neutral && neutral === 1.0 && unreliable < 0.65);
+
+  // 3. Cold-start snapshot carries Google Maps historical pattern without faking live bus, and ETA range on active bus
+  const now = Date.UTC(2026, 11, 10, 15, 10, 0); // Thursday 12:10 Recife (RU lunch peak!)
+  const coldSnap = computeBusSnapshot(prepared, { sightings: [], beacons: [], ondePings: [], alerts: [], contributors: {} }, now);
+  assert.equal(coldSnap.bus.source, 'unknown');
+  assert.equal(coldSnap.historical.typicalCrowding, 'lotado');
+  assert.match(coldSnap.historical.summary, /almoço|RU/i);
+
+  const liveSnap = computeBusSnapshot(
+    prepared,
+    {
+      sightings: [
+        { id: 'sg_rng', stopId: 'cegoe', stopName: 'CEGOE', status: 'parado', crowding: 'enchendo', deviceId: 'ok1', nickname: 'Pedro', ts: now - 60_000, confirmations: [], dismissals: [] }
+      ],
+      beacons: [],
+      ondePings: [],
+      alerts: [],
+      contributors: {}
+    },
+    now
+  );
+  const reitoria = liveSnap.stops.find(s => s.id === 'reitoria');
+  assert.ok(reitoria.etaMinLow >= 1 && reitoria.etaMinLow <= reitoria.etaMin && reitoria.etaMinHigh >= reitoria.etaMin);
+  assert.match(reitoria.etaRangeLabel, /^\d+–\d+$/);
+});
+
+test('Optional UFRPE student account migrates guest points, tracks Score, and redeems rewards with verifiable vouchers without lowering XP', async () => {
+  const tmpFile = path.join(os.tmpdir(), `circular-ufrpe-auth-test-${Date.now()}.json`);
+  const app = createCircularServer({ dataFile: tmpFile, persistRouteFile: false, port: 0 });
+  const addr = await app.start();
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Earn guest points before creating an account (15 + 10 = 25 pts)
+    await fetch(`${base}/api/sighting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_guest_ufrpe', nickname: 'Visitante', stopId: 'cegoe', status: 'parado' })
+    });
+    await fetch(`${base}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_guest_ufrpe', nickname: 'Visitante', crowding: 'tranquilo' })
+    });
+
+    // 2. Register @ufrpe.br account -> migrates 25 guest pts + 20 welcome bonus = 45 pts + institutional badge
+    const reg = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'dev_guest_ufrpe',
+        nickname: 'Ana Rural',
+        email: 'ana.silva@ufrpe.br',
+        course: 'Ciência da Computação',
+        password: 'segredo123'
+      })
+    }).then(r => r.json());
+    assert.equal(reg.ok, true);
+    assert.ok(reg.token);
+    assert.equal(reg.account.isUfrpeEmail, true);
+    assert.equal(reg.account.xp, 45);
+    assert.equal(reg.account.pointsBalance, 45);
+    assert.ok(reg.account.badges.includes('🎓 UFRPE'));
+
+    // 3. Wrong password rejected, valid login accepted
+    const badLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'ana.silva@ufrpe.br', password: 'errada' })
+    });
+    assert.equal(badLogin.status, 401);
+
+    const goodLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_other_phone', email: 'ana.silva@ufrpe.br', password: 'segredo123' })
+    }).then(r => r.json());
+    assert.equal(goodLogin.ok, true);
+    const token = goodLogin.token;
+
+    // 4. Insufficient balance blocked before reaching 80 pts
+    const failRedeem = await fetch(`${base}/api/rewards/redeem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, rewardId: 'selo_transrural' })
+    });
+    assert.equal(failRedeem.status, 400);
+
+    // 5. Earn enough points (alert +12, onde +3, plus 2 different devices/actions -> reach >= 80 pts)
+    for (const dev of ['dev_other_phone', 'dev_guest_ufrpe']) {
+      await fetch(`${base}/api/alert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: dev, accountToken: token, kind: 'normalizou', stopId: 'cegoe' })
+      });
+    }
+    await fetch(`${base}/api/sighting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_other_phone', accountToken: token, stopId: 'reitoria', status: 'parado' })
+    });
+    const meBefore = await fetch(`${base}/api/account/me`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token })
+    }).then(r => r.json());
+    assert.ok(meBefore.account.pointsBalance >= 80, `Expected >= 80 pts, got ${meBefore.account.pointsBalance}`);
+    const xpBefore = meBefore.account.xp;
+    const balBefore = meBefore.account.pointsBalance;
+
+    // 6. Redeem 80-pt badge -> balance drops by 80, lifetime XP stays unchanged, verifiable voucher emitted!
+    const red = await fetch(`${base}/api/rewards/redeem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, rewardId: 'selo_transrural' })
+    }).then(r => r.json());
+    assert.equal(red.ok, true);
+    assert.match(red.redemption.code, /^ONDE-UFRPE-[A-F0-9]{4}-[A-F0-9]{4}$/);
+    assert.equal(red.account.xp, xpBefore, 'Redeeming rewards must never reduce lifetime XP!');
+    assert.equal(red.account.pointsBalance, balBefore - 80);
+    assert.ok(red.account.badges.includes('🏅 Embaixador'));
+
+    // 7. Route editing MUST be 403 Forbidden for guests and regular students, and allowed ONLY for Admins!
+    const sampleStops = UFRPE_STOPS.slice(0, 3);
+    const guestRouteResp = await fetch(`${base}/api/route`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stops: sampleStops })
+    });
+    assert.equal(guestRouteResp.status, 403, 'Guests must receive 403 on POST /api/route');
+
+    const studentRouteResp = await fetch(`${base}/api/route/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, stops: sampleStops })
+    });
+    assert.equal(studentRouteResp.status, 403, 'Regular students must receive 403 on POST /api/route/preview');
+
+    const wrongKeyResp = await fetch(`${base}/api/admin/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, adminKey: 'CHAVE-ERRADA' })
+    });
+    assert.equal(wrongKeyResp.status, 403, 'Wrong admin key must be rejected with 403');
+
+    const unlockRes = await fetch(`${base}/api/admin/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, adminKey: app.adminKey })
+    }).then(r => r.json());
+    assert.equal(unlockRes.ok, true);
+    assert.equal(unlockRes.account.isAdmin, true);
+
+    const adminPreviewRes = await fetch(`${base}/api/route/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: token, stops: sampleStops })
+    }).then(r => r.json());
+    assert.equal(adminPreviewRes.ok, true, 'Verified Admin must be able to preview/edit routes');
+
+    // 8. Direct Admin login works even while logged out (no student account needed!)
+    const directAdmin = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_coord', adminKey: app.adminKey })
+    }).then(r => r.json());
+    assert.equal(directAdmin.ok, true);
+    assert.ok(directAdmin.token);
+    assert.equal(directAdmin.account.isAdmin, true);
+
+    // 9. Registration rejects profanity, absurd gibberish, and mismatched @ufrpe.br names
+    const badProfane = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Cuzão 123', email: 'teste@gmail.com', password: 'password123' })
+    });
+    assert.equal(badProfane.status, 400);
+
+    const badMismatch = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Zezinho Maluco', email: 'joao.silva@ufrpe.br', password: 'password123' })
+    }).then(r => r.json());
+    assert.ok(badMismatch.error && badMismatch.suggestedName === 'Joao Silva');
+  } finally {
+    await app.stop();
+    const keyFile = path.join(path.dirname(tmpFile), 'admin.key');
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
+  }
+});
+
+test('Name moderation blocks profanity/obfuscation/impersonation while allowing real Brazilian & UFRPE names', () => {
+  // Real Brazilian names & UFRPE departments (zero false positives!)
+  for (const okName of ['Igor Santos', 'Ana · Computação', 'Paula Cunha', 'João - Aquicultura', 'Lucas Zootecnia', 'Maria Clara']) {
+    assert.equal(validateDisplayName(okName).ok, true, `Should allow legitimate name: ${okName}`);
+  }
+
+  // Profanity, leetspeak, spaced tricks, gibberish & impersonation (must block!)
+  for (const badName of ['Porra', 'p0rr4', 'c u z a o', 'Caralho', 'asdfghj', 'aaaaaaa', 'Reitoria', 'Admin Oficial', 'http://spam.com', 'FDP']) {
+    assert.equal(validateDisplayName(badName).ok, false, `Should reject inappropriate/absurd name: ${badName}`);
+  }
+
+  // Institutional @ufrpe.br pairing
+  assert.equal(deriveInstitutionalName('igor.santos@ufrpe.br'), 'Igor Santos');
+  assert.equal(validateDisplayName('Igor Santos', { email: 'igor.santos@ufrpe.br' }).ok, true);
+  assert.equal(validateDisplayName('Zoeira Total', { email: 'igor.santos@ufrpe.br' }).ok, false);
 });

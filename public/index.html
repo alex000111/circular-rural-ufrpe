@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f5132" />
+  <meta name="theme-color" content="#1b2d4f" />
   <meta name="description" content="Onde? — Acompanhe o ônibus Circular da UFRPE (Campus Dois Irmãos) em tempo real com colaboração dos estudantes e recursos completos de acessibilidade." />
   <meta property="og:title" content="Onde? — Circular UFRPE" />
   <meta property="og:description" content="Rastreamento colaborativo do ônibus Circular da UFRPE sem hardware embarcado, com acessibilidade WCAG 2.1 AAA + eMAG." />
@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/css/app.css?v=7" />
+  <link rel="stylesheet" href="/css/app.css?v=14" />
 </head>
 <body>
   <!-- Quick Brand Splash Screen (respects reduced motion, dismisses automatically or on tap) -->
@@ -36,33 +36,37 @@
   <div id="srLiveAssertive" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 
   <div class="app-shell">
-    <!-- Top Header -->
+    <!-- Slim Minimalist Top Header (56px mobile-first Android/iOS style) -->
     <header class="topbar" role="banner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <img src="/icons/icon-192.png" alt="" class="brand-logo" width="42" height="42" />
+          <img src="/icons/icon-192.png" alt="" class="brand-logo" width="36" height="36" />
         </div>
         <div class="brand-text">
-          <h1>Onde?</h1>
+          <div class="brand-title-line">
+            <h1>Onde?</h1>
+            <span id="connBadge" class="conn-dot-badge pill-connecting" role="status" title="Status da sincronização">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="connLabel" class="conn-label-text">Conectando…</span>
+            </span>
+          </div>
           <span class="brand-sub">Circular UFRPE · Dois Irmãos</span>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <span id="connBadge" class="pill pill-connecting" role="status" title="Status da sincronização">
-          <span class="dot" aria-hidden="true"></span>
-          <span id="connLabel">Conectando…</span>
-        </span>
+        <button id="btnAccount" class="btn-account" type="button" aria-haspopup="dialog" aria-controls="accountModal" title="Entrar, ver seu Score e trocar pontos por recompensas">
+          <span id="accountBtnIcon" aria-hidden="true">👤</span>
+          <span id="accountBtnLabel">Entrar</span>
+          <span id="accountPtsPill" class="account-pts-pill hidden">0 pts</span>
+        </button>
         <button id="btnA11y" class="btn-a11y" type="button" aria-haspopup="dialog" aria-controls="a11yModal" aria-expanded="false" title="Abrir opções de acessibilidade (Alt+A)">
           <span aria-hidden="true">♿</span>
           <span class="a11y-btn-label">Acessibilidade</span>
           <span id="a11yCountBadge" class="a11y-count hidden" aria-label="opções de acessibilidade ativas">0</span>
         </button>
-        <button id="btnDemo" class="btn-icon-text" type="button" aria-pressed="false" title="Simular o Circular na rota real para testes">
-          ▶ <span class="hide-xs">Simular</span>
-        </button>
-        <button id="btnTheme" class="btn-icon" type="button" aria-label="Alternar tema claro e escuro" aria-pressed="false" title="Alternar tema claro/escuro">
-          🌙
+        <button id="btnMenu" class="btn-menu" type="button" aria-haspopup="dialog" aria-controls="menuModal" aria-expanded="false" aria-label="Abrir menu de opções (Turno, Simulação, Tema, Tour)" title="Mais opções">
+          ☰
         </button>
       </div>
     </header>
@@ -78,44 +82,40 @@
 
     <!-- Main Responsive Grid -->
     <main id="mainContent" class="main-grid" tabindex="-1">
-      <!-- Left / Top: Interactive Map & Schematic Switcher -->
+      <!-- Left / Top: Clean Full-Bleed Map & Floating Native Controls -->
       <section class="map-panel" aria-label="Mapa e trajeto do Circular da UFRPE">
-        <div class="map-toolbar">
-          <div class="segmented" role="tablist" aria-label="Modo de visualização do trajeto">
-            <button id="viewMapBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="leafletMap">🗺️ Mapa Real</button>
-            <button id="viewLineBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="schematicView">⚡ Linha Rápida</button>
-          </div>
-          <div class="map-tools-right">
-            <button id="btnEditRoute" class="btn-chip btn-chip-edit" type="button" aria-pressed="false" title="Marcar, arrastar ou apagar paradas diretamente no mapa">✏️ Editar paradas</button>
-            <button id="btnLocateMe" class="btn-chip" type="button" title="Detectar parada mais próxima por GPS">📍 Perto de mim</button>
-            <button id="btnRecenter" class="btn-chip" type="button" title="Centralizar mapa no campus">🎯 Campus</button>
-          </div>
-        </div>
-
-        <div id="shiftBar" class="shift-bar" role="region" aria-label="Turno e itinerário do Circular">
-          <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)</span>
-          <div class="shift-pills" role="group" aria-label="Selecionar visualização de turno">
-            <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–19h / após 19h)">Auto</button>
-            <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 19h)">☀️ 07h–19h</button>
-            <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · sem Zootecnia e Pesca)">🌙 19h–22h30</button>
-          </div>
-        </div>
-
         <div id="editMapBanner" class="edit-map-banner hidden" role="status">
-          📍 <strong>Modo edição:</strong> clique em qualquer ponto do mapa para adicionar uma parada ou <strong>arraste os pinos</strong> para ajustar.
+          📍 <strong>Modo edição (Admin):</strong> clique em qualquer ponto do mapa para adicionar uma parada ou <strong>arraste os pinos</strong> para ajustar.
         </div>
 
         <p class="sr-only">
-          O mapa interativo exibe o trajeto circular de 4,12 km na UFRPE Dois Irmãos. Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
+          O mapa interativo exibe o trajeto circular interno na UFRPE Dois Irmãos (4,7 km diurno / 3,2 km noturno). Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
         </p>
 
         <div id="mapContainer" class="map-stage">
           <div id="leafletMap" class="leaflet-canvas" role="region" aria-label="Mapa interativo do Campus Dois Irmãos da UFRPE"></div>
           <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as 10 paradas do Circular"></div>
 
+          <!-- Floating Top Pill Bar over Map (minimalist Google Maps / Uber style) -->
+          <div class="map-float-top">
+            <div class="segmented map-float-seg" role="tablist" aria-label="Modo de visualização do trajeto">
+              <button id="viewMapBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="leafletMap">🗺️ Mapa</button>
+              <button id="viewLineBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="schematicView">⚡ Lista</button>
+            </div>
+            <button id="btnShiftChip" class="map-shift-chip" type="button" title="Ver ou alternar turno diurno/noturno no menu">
+              <span id="shiftChipText">☀️ 07h–19h</span>
+            </button>
+          </div>
+
+          <!-- Floating Circular Map FABs (right edge, thumb-friendly) -->
+          <div class="map-fabs" role="group" aria-label="Controles rápidos do mapa">
+            <button id="btnLocateMe" class="map-fab" type="button" aria-label="Detectar parada mais próxima por GPS" title="Perto de mim (GPS)">📍</button>
+            <button id="btnRecenter" class="map-fab" type="button" aria-label="Centralizar mapa no Campus Dois Irmãos" title="Centralizar Campus">🎯</button>
+          </div>
+
           <!-- Floating Legend -->
           <div class="map-legend" aria-hidden="true">
-            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Transrural (4,1 km)</span></span>
+            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Rota (4,7 km)</span></span>
             <span><i class="swatch swatch-bus"></i> Circular</span>
             <span><i class="swatch swatch-onde"></i> "Onde?"</span>
           </div>
@@ -188,14 +188,23 @@
 
           <div class="hero-footer">
             <button id="btnSpeakStatus" class="btn-speak" type="button" title="Ouvir situação atual em voz alta (Alt+O)">
-              🔊 Ouvir status
+              🔊 Ouvir
             </button>
-            <button id="btnConfirmLatest" class="btn-confirm hidden" type="button">
-              ✅ +1 Também vi! <span id="confirmCount"></span>
+            <button id="btnConfirmLatest" class="btn-confirm hidden" type="button" title="Confirmar que o Circular ainda está lá">
+              👍 Está lá <span id="confirmCount"></span>
+            </button>
+            <button id="btnDismissLatest" class="btn-dismiss hidden" type="button" title="Avisar que o Circular já saiu deste ponto">
+              💨 Já saiu <span id="dismissCount"></span>
             </button>
             <button id="btnShareWhatsApp" class="btn-whatsapp" type="button">
               💬 WhatsApp
             </button>
+          </div>
+
+          <!-- Google Maps-inspired Historical Pattern Strip (always transparent, never fakes live data) -->
+          <div id="historicalStrip" class="historical-strip hidden" role="note">
+            <span class="badge badge-history" id="historicalBadge">📊 Padrão histórico</span>
+            <span id="historicalText" class="historical-text"></span>
           </div>
 
           <!-- "Onde?" Demand Radar Strip -->
@@ -205,6 +214,47 @@
           </div>
         </article>
 
+        <!-- Waze-inspired Contextual Proximity / Stop Validation Prompt -->
+        <aside id="wazePromptCard" class="card waze-prompt-card hidden" role="region" aria-label="Validação rápida do avistamento">
+          <div class="waze-prompt-head">
+            <div class="waze-prompt-copy">
+              <span id="wazePromptTag" class="badge badge-sight">📍 Perto desta parada</span>
+              <strong id="wazePromptTitle">O Circular ainda está no ponto?</strong>
+              <p id="wazePromptSub" class="muted-meta"></p>
+            </div>
+            <button id="btnCloseWazePrompt" class="btn-icon-sm" type="button" aria-label="Dispensar pergunta">✕</button>
+          </div>
+          <div class="waze-prompt-actions">
+            <button id="btnWazeYes" class="btn-confirm" type="button">👍 Sim, está aqui (+8 XP)</button>
+            <button id="btnWazeGone" class="btn-dismiss" type="button">💨 Já saiu (+6 XP)</button>
+          </div>
+        </aside>
+
+        <!-- Google Maps-inspired 1-Tap Post-Trip Crowding & PCD Ramp Feedback Prompt -->
+        <aside id="postTripCard" class="card post-trip-card hidden" role="region" aria-label="Avaliação rápida pós-viagem">
+          <div class="waze-prompt-head">
+            <div class="waze-prompt-copy">
+              <span class="badge badge-gps">🚌 Feedback rápido (1 toque)</span>
+              <strong id="postTripTitle">Como estava o Circular agora?</strong>
+              <p class="muted-meta">Ajuda os próximos estudantes e alimenta o histórico anônimo do horário.</p>
+            </div>
+            <button id="btnClosePostTrip" class="btn-icon-sm" type="button" aria-label="Fechar feedback pós-viagem">✕</button>
+          </div>
+          <div class="post-trip-pills" role="group" aria-label="Lotação observada">
+            <button type="button" class="pt-crowd-chip" data-pt-crowd="tranquilo" aria-pressed="false">● Tranquilo</button>
+            <button type="button" class="pt-crowd-chip" data-pt-crowd="enchendo" aria-pressed="false">▲ Enchendo</button>
+            <button type="button" class="pt-crowd-chip" data-pt-crowd="lotado" aria-pressed="false">■ Lotado</button>
+          </div>
+          <div class="post-trip-pills" role="group" aria-label="Situação da rampa de acessibilidade">
+            <button type="button" class="pt-ramp-chip" data-pt-ramp="rampa_ok" aria-pressed="false">♿ Rampa OK</button>
+            <button type="button" class="pt-ramp-chip" data-pt-ramp="rampa_indisponivel" aria-pressed="false">⚠️ Rampa indisponível</button>
+          </div>
+          <div class="post-trip-footer">
+            <button id="btnSendPostTrip" class="btn-primary-sm" type="button" disabled>Enviar (+10 XP)</button>
+            <button id="btnSkipPostTrip" class="btn-chip" type="button">Agora não</button>
+          </div>
+        </aside>
+
         <!-- Beacon Live Banner (visible while transmitting) -->
         <div id="beaconPanel" class="card beacon-panel hidden" role="status">
           <div class="beacon-head">
@@ -213,6 +263,10 @@
               <p id="beaconMessage" class="beacon-msg">Obtendo GPS para validar sua posição na Transrural…</p>
             </div>
             <button id="btnStopBeacon" class="btn-danger-sm" type="button">Parar</button>
+          </div>
+          <div class="beacon-power-row">
+            <span id="beaconPowerBadge" class="badge badge-eco">🔋 GPS adaptativo · 6s</span>
+            <button id="btnBeaconEco" class="btn-chip" type="button" aria-pressed="false" title="Reduzir frequência de GPS para economizar bateria">🔋 Economia</button>
           </div>
         </div>
 
@@ -273,12 +327,16 @@
               </div>
             </div>
             <form id="nickForm" class="nick-form">
-              <label for="nickInput">Seu apelido (sem senha, só para o ranking)</label>
+              <label for="nickInput" id="nickFormLabel">Seu nome no ranking (nomes reais; termos impróprios são bloqueados)</label>
               <div class="nick-row">
-                <input id="nickInput" type="text" maxlength="24" placeholder="Ex.: Galera de BCC, João do RU…" />
-                <button type="submit" class="btn-primary-sm">Salvar</button>
+                <input id="nickInput" type="text" maxlength="24" placeholder="Ex.: Igor Santos, Maria · BCC…" />
+                <button id="nickSubmitBtn" type="submit" class="btn-primary-sm">Salvar</button>
               </div>
             </form>
+            <div class="olheiros-cta-row">
+              <button id="btnOlheirosAccount" class="btn-chip" type="button">🎓 Entrar / Meu Score</button>
+              <button id="btnOlheirosRewards" class="btn-chip" type="button">🎁 Trocar Pontos</button>
+            </div>
           </div>
 
           <div class="card leaderboard-card">
@@ -293,9 +351,9 @@
             </figure>
             <h3>🛡️ Como funciona sem Arduino?</h3>
             <ul>
-              <li><strong>1 toque substitui o "onde?":</strong> quem vê o Circular marca a parada e todo o campus recebe na hora.</li>
-              <li><strong>Anti-trollagem:</strong> o modo GPS verifica precisão, rota da Transrural (4,1 km), velocidade real e consenso entre colegas.</li>
-              <li><strong>Acessibilidade real:</strong> além das opções visuais, voz e Libras no app, você também pode avisar se a <strong>rampa/elevador PCD</strong> do ônibus está funcionando.</li>
+              <li><strong>1 toque substitui o "onde?":</strong> quem vê o Circular marca a parada e colegas validam com <em>"👍 Ainda está lá"</em> ou <em>"💨 Já saiu"</em> (estilo Waze).</li>
+              <li><strong>GPS suave e anti-trollagem (estilo Uber):</strong> Filtro de Kalman 1D na rota interna, faixa de ETA realista, pontuação silenciosa de confiança e modo economia de bateria.</li>
+              <li><strong>Histórico e acessibilidade (estilo Google Maps + WCAG AAA):</strong> padrão histórico por faixa horária, feedback pós-viagem em 1 toque, voz, Libras e aviso de <strong>rampa/elevador PCD</strong>.</li>
             </ul>
           </div>
         </div>
@@ -485,6 +543,273 @@
     </div>
   </div>
 
+  <!-- Modal 3: Student Account, Score Dashboard & Rewards Exchange Portal -->
+  <div id="accountModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+    <div class="modal-sheet modal-sheet-portal">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h2 id="accountModalTitle">🎓 Portal do Estudante · UFRPE</h2>
+        <button id="btnCloseAccount" class="btn-icon" type="button" aria-label="Fechar portal do estudante">✕</button>
+      </div>
+
+      <div class="portal-tabs" role="tablist" aria-label="Seções da conta do estudante">
+        <button id="portalTab-auth" class="portal-tab active" data-portal-tab="auth" type="button" role="tab" aria-selected="true" aria-controls="portalPane-auth">👤 Conta</button>
+        <button id="portalTab-score" class="portal-tab" data-portal-tab="score" type="button" role="tab" aria-selected="false" aria-controls="portalPane-score">⭐ Meu Score</button>
+        <button id="portalTab-rewards" class="portal-tab" data-portal-tab="rewards" type="button" role="tab" aria-selected="false" aria-controls="portalPane-rewards">🎁 Trocar Pontos</button>
+      </div>
+
+      <!-- Pane 1: Optional Login / Registration OR Logged-in Profile Card -->
+      <div id="portalPane-auth" class="portal-pane active" role="tabpanel" aria-labelledby="portalTab-auth">
+        <div id="authGuestView">
+          <div class="auth-banner">
+            <strong>Acumule pontos e troque por benefícios na Rural!</strong>
+            <p>O login é <strong>100% opcional</strong> — você pode usar o mapa sem conta. Ao criar conta grátis (ganhe <strong>+20 pts</strong> de boas-vindas), seus pontos deste aparelho são preservados, sincronizam em qualquer dispositivo e liberam resgates.</p>
+          </div>
+
+          <div class="auth-mode-switch" role="tablist" aria-label="Entrar ou criar conta">
+            <button id="authModeRegisterBtn" type="button" class="seg-btn active" aria-selected="true">✨ Criar conta grátis</button>
+            <button id="authModeLoginBtn" type="button" class="seg-btn" aria-selected="false">🔑 Já tenho conta</button>
+          </div>
+
+          <div id="authErrorBox" class="auth-error hidden" role="alert"></div>
+
+          <form id="registerForm" class="auth-form">
+            <div class="field-group">
+              <label for="regEmail">E-mail (use @ufrpe.br para parear nome e selo institucional 🎓)</label>
+              <input id="regEmail" type="email" required maxlength="96" placeholder="seunome.sobrenome@ufrpe.br" autocomplete="email" />
+            </div>
+            <div class="field-group">
+              <label for="regNick">Seu nome real (pareado com @ufrpe.br · filtro anti-baixo-calão ativo)</label>
+              <input id="regNick" type="text" required maxlength="24" placeholder="Ex.: Igor Santos ou Ana · BCC" />
+              <small id="regNickHint" class="muted-meta">Use seu nome real. Contas @ufrpe.br pareiam automaticamente com o nome do e-mail.</small>
+            </div>
+            <div class="field-group">
+              <label for="regCourse">Curso ou departamento (opcional)</label>
+              <input id="regCourse" type="text" maxlength="48" placeholder="Ex.: Ciência da Computação, Zootecnia, Pesca…" />
+            </div>
+            <div class="field-group">
+              <label for="regPassword">Senha (mínimo 6 caracteres)</label>
+              <input id="regPassword" type="password" required minlength="6" maxlength="64" placeholder="Crie uma senha" autocomplete="new-password" />
+            </div>
+            <button type="submit" class="btn-submit">Criar conta e ganhar +20 pts</button>
+          </form>
+
+          <form id="loginForm" class="auth-form hidden">
+            <div class="field-group">
+              <label for="loginEmail">E-mail cadastrado</label>
+              <input id="loginEmail" type="email" required maxlength="96" placeholder="seunome@ufrpe.br" autocomplete="email" />
+            </div>
+            <div class="field-group">
+              <label for="loginPassword">Senha</label>
+              <input id="loginPassword" type="password" required minlength="6" maxlength="64" placeholder="Sua senha" autocomplete="current-password" />
+            </div>
+            <button type="submit" class="btn-submit">Entrar na minha conta</button>
+          </form>
+        </div>
+
+        <div id="authSignedInView" class="hidden">
+          <div class="account-id-card">
+            <div class="account-id-top">
+              <div class="account-id-meta">
+                <div class="account-avatar-lg" id="accAvatarBadge" aria-hidden="true">🌱</div>
+                <div>
+                  <strong id="accDisplayName">Estudante UFRPE</strong>
+                  <div id="accEmailLine" style="font-size:0.78rem;opacity:0.9;"></div>
+                  <div id="accCourseLine" style="font-size:0.74rem;opacity:0.85;"></div>
+                </div>
+              </div>
+              <span id="accPointsHero" class="account-pts-pill">0 pts</span>
+            </div>
+            <div id="accBadgesRow" class="account-badges-row"></div>
+          </div>
+
+          <div class="a11y-footer-row">
+            <button id="btnPortalGoRewards" class="btn-submit" type="button">🎁 Ir para Troca de Pontos</button>
+          </div>
+          <div class="a11y-footer-row">
+            <button id="btnPortalReplayTour" class="btn-chip" type="button">🧭 Rever Tour Guiado</button>
+            <button id="btnLogout" class="btn-chip" type="button">🚪 Sair da conta</button>
+          </div>
+        </div>
+
+        <!-- Always-available Administrator Access (works logged in OR logged out!) -->
+        <div id="adminActiveBanner" class="admin-active-banner hidden" role="status">
+          <strong>🛡️ Modo Administrador ativo</strong>
+          <span>O botão <strong>🛡️ Editar paradas</strong> está liberado na barra do mapa.</span>
+        </div>
+
+        <details id="adminUnlockBox" class="admin-unlock-box">
+          <summary>🔐 Acesso Administrativo (equipe Onde?)</summary>
+          <form id="adminUnlockForm" class="admin-unlock-form">
+            <label for="adminKeyInput">Entre direto como Admin (mesmo deslogado) usando a chave de <code>data/admin.key</code> ou <code>ONDE_ADMIN_KEY</code>:</label>
+            <div class="nick-row">
+              <input id="adminKeyInput" type="password" required placeholder="Cole a chave de administrador" autocomplete="off" />
+              <button type="submit" class="btn-primary-sm">Entrar Admin</button>
+            </div>
+          </form>
+        </details>
+      </div>
+
+      <!-- Pane 2: Student Score Dashboard -->
+      <div id="portalPane-score" class="portal-pane" role="tabpanel" aria-labelledby="portalTab-score">
+        <div class="score-kpi-grid">
+          <div class="score-kpi is-gold">
+            <span class="score-kpi-label">Saldo p/ troca</span>
+            <span class="score-kpi-val" id="scoreBalanceVal">0 pts</span>
+          </div>
+          <div class="score-kpi">
+            <span class="score-kpi-label">XP vitalício</span>
+            <span class="score-kpi-val" id="scoreXpVal">0 XP</span>
+          </div>
+          <div class="score-kpi">
+            <span class="score-kpi-label">Posição Ranking</span>
+            <span class="score-kpi-val" id="scoreRankVal">--</span>
+          </div>
+          <div class="score-kpi">
+            <span class="score-kpi-label">Contribuições</span>
+            <span class="score-kpi-val" id="scoreReportsVal">0</span>
+          </div>
+        </div>
+
+        <div class="card" style="padding:12px;">
+          <div class="profile-title-row">
+            <strong id="scoreLevelTitle">🌱 Calouro Atento</strong>
+            <span id="scoreNextHint" class="muted-meta"></span>
+          </div>
+          <div class="level-bar"><div id="scoreLevelFill" class="level-fill" style="width:0%"></div></div>
+          <small class="muted-meta">Gastar pontos em trocas <strong>nunca diminui</strong> seu XP nem sua posição no ranking Olheiros!</small>
+        </div>
+
+        <div>
+          <strong style="font-size:0.84rem;display:block;margin-bottom:6px;">⚡ Como acumular pontos ajudando a Rural</strong>
+          <div class="earn-grid">
+            <div class="earn-item"><span>👀 Vi o Circular!</span><strong>+15 pts</strong></div>
+            <div class="earn-item"><span>⚠️ Aviso operacional</span><strong>+12 pts</strong></div>
+            <div class="earn-item"><span>🚌 Feedback rápido</span><strong>+10 pts</strong></div>
+            <div class="earn-item"><span>👍 Ainda está lá</span><strong>+8 pts</strong></div>
+            <div class="earn-item"><span>💨 Já saiu</span><strong>+6 pts</strong></div>
+            <div class="earn-item"><span>📡 GPS ao vivo (tick)</span><strong>+5 pts</strong></div>
+            <div class="earn-item"><span>❓ Perguntar "Onde?"</span><strong>+3 pts</strong></div>
+            <div class="earn-item"><span>🎓 Criar conta grátis</span><strong>+20 pts</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pane 3: Two-Way Rewards Exchange & Verifiable Vouchers -->
+      <div id="portalPane-rewards" class="portal-pane" role="tabpanel" aria-labelledby="portalTab-rewards">
+        <div class="wallet-bar">
+          <div>
+            <div style="font-size:0.74rem;opacity:0.88;">SEU SALDO DISPONÍVEL</div>
+            <strong id="rewardsWalletBalance">0 pts</strong>
+          </div>
+          <span id="rewardsWalletHint" class="badge badge-sight">Entre para resgatar</span>
+        </div>
+
+        <p class="muted-meta" style="margin:0;">
+          Via de mão dupla: seus relatos ajudam o campus e geram pontos trocáveis por <strong>selos ativos agora</strong> e <strong>vouchers verificáveis</strong> do piloto com parceiros e extensão da UFRPE.
+        </p>
+
+        <div id="rewardsCatalogList" class="rewards-list"></div>
+
+        <div>
+          <strong style="font-size:0.86rem;display:block;margin-bottom:6px;">🎟️ Meus Resgates &amp; Vouchers</strong>
+          <div id="myVouchersList" class="voucher-list">
+            <div class="empty-state">Você ainda não resgatou recompensas. Acumule pontos colaborando no mapa!</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Compact Quick Menu Sheet (☰ — Turno, Simular, Tema, Tour & Admin Editor) -->
+  <div id="menuModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="menuModalTitle">
+    <div class="modal-sheet modal-sheet-menu">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h2 id="menuModalTitle">☰ Opções · Onde? UFRPE</h2>
+        <button id="btnCloseMenu" class="btn-icon" type="button" aria-label="Fechar menu de opções">✕</button>
+      </div>
+
+      <div id="shiftBar" class="shift-bar shift-bar-menu" role="region" aria-label="Turno e itinerário do Circular">
+        <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)</span>
+        <div class="shift-pills" role="group" aria-label="Selecionar visualização de turno">
+          <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–19h / após 19h)">Auto</button>
+          <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 19h)">☀️ 07h–19h</button>
+          <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · sem Zootecnia e Pesca)">🌙 19h–22h30</button>
+        </div>
+      </div>
+
+      <div class="menu-action-list">
+        <button id="btnDemo" class="menu-action-row" type="button" aria-pressed="false">
+          <span class="menu-action-ico" aria-hidden="true">▶</span>
+          <span class="menu-action-copy">
+            <strong id="demoMenuTitle">Simular o Circular (modo teste)</strong>
+            <small>Demonstra o ônibus com espera de 10 min e deslize na rota</small>
+          </span>
+        </button>
+
+        <button id="btnTheme" class="menu-action-row" type="button" aria-pressed="false">
+          <span id="themeMenuIcon" class="menu-action-ico" aria-hidden="true">🌙</span>
+          <span class="menu-action-copy">
+            <strong id="themeMenuTitle">Alternar tema Claro / Escuro</strong>
+            <small>Paleta oficial Azul &amp; Ouro da UFRPE</small>
+          </span>
+        </button>
+
+        <button id="btnTour" class="menu-action-row" type="button">
+          <span class="menu-action-ico" aria-hidden="true">🧭</span>
+          <span class="menu-action-copy">
+            <strong>Rever Tour Guiado (6 passos)</strong>
+            <small>Conheça todas as funções do Onde? UFRPE</small>
+          </span>
+        </button>
+
+        <button id="btnEditRoute" class="menu-action-row menu-action-admin hidden" type="button" aria-pressed="false">
+          <span class="menu-action-ico" aria-hidden="true">🛡️</span>
+          <span class="menu-action-copy">
+            <strong id="editMenuTitle">Editar paradas oficiais (Admin)</strong>
+            <small>Adicionar, arrastar ou ajustar pontos da rota interna</small>
+          </span>
+        </button>
+
+        <details id="serverConfigBox" class="admin-unlock-box" style="margin-top:4px;">
+          <summary>🌐 Servidor ao vivo (para app Android / rede)</summary>
+          <form id="serverUrlForm" class="admin-unlock-form">
+            <label for="serverUrlInput">URL HTTPS do servidor (ex.: Render, Netlify ou IP da rede local):</label>
+            <div class="nick-row">
+              <input id="serverUrlInput" type="url" placeholder="https://seu-onde-ufrpe.onrender.com" autocomplete="off" />
+              <button type="submit" class="btn-primary-sm">Conectar</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
+              <small id="serverUrlStatus" class="muted-meta">Usando servidor padrão</small>
+              <button id="btnClearServerUrl" type="button" class="btn-chip" style="padding:4px 8px;font-size:0.7rem;">Padrão</button>
+            </div>
+          </form>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Guided First-Install Tour Overlay -->
+  <div id="tourOverlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+    <div id="tourSpotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
+    <div class="tour-card">
+      <div class="tour-head">
+        <span id="tourStepPill" class="tour-step-pill">🧭 Passo 1 de 6</span>
+        <button id="btnTourSkip" class="btn-chip" type="button">Pular tour</button>
+      </div>
+      <h3 id="tourTitle" class="tour-title">Bem-vindo ao Onde? — Circular UFRPE!</h3>
+      <p id="tourBody" class="tour-body"></p>
+      <div class="tour-footer">
+        <div id="tourDots" class="tour-dots" aria-hidden="true"></div>
+        <div class="tour-nav-btns">
+          <button id="btnTourPrev" class="btn-chip" type="button">← Voltar</button>
+          <button id="btnTourNext" class="btn-primary-sm" style="padding:8px 16px;" type="button">Próximo →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- On-Demand Brazilian Federal Government VLibras Widget Container -->
   <div id="vlibrasHost" class="hidden">
     <div vw class="enabled">
@@ -514,6 +839,6 @@
     })();
   </script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/js/app.js?v=6"></script>
+  <script type="module" src="/js/app.js?v=14"></script>
 </body>
 </html>

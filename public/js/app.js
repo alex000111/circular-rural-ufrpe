@@ -3,7 +3,17 @@
 // 1-tap Crowdsourcing + Anti-Spoofing GPS Beacon + WhatsApp Bridge + Full WCAG Accessibility Suite
 
 import { UFRPE_CAMPUS, UFRPE_STOPS, UFRPE_LOOP_POLYLINE } from '../shared/ufrpe-route.js';
-import { prepareLoopRoute, projectToRoute, levelForXp } from '../shared/geo-engine.js';
+import {
+  prepareLoopRoute,
+  projectToRoute,
+  pointAtDistance,
+  forwardLoopDistance,
+  haversineMetres,
+  levelForXp,
+  REWARDS_CATALOG,
+  validateDisplayName,
+  deriveInstitutionalName
+} from '../shared/geo-engine.js';
 import {
   CircularSyncClient,
   loadProfile,
@@ -11,7 +21,14 @@ import {
   loadMyStop,
   saveMyStop,
   loadTheme,
-  saveTheme
+  saveTheme,
+  loadAuthToken,
+  saveAuthToken,
+  loadTourDone,
+  saveTourDone,
+  loadServerUrl,
+  saveServerUrl,
+  isAndroidBundledOrigin
 } from './sync.js';
 import {
   getA11yPrefs,
@@ -53,6 +70,14 @@ let stopMarkers = new Map();
 let closedMarkers = [];
 let busMarker = null;
 let userMarker = null;
+let busVisualS = null;
+let busGlideRaf = null;
+
+// Waze proximity prompt + Google Maps post-trip feedback + adaptive GPS battery state
+let lastUserCoords = null;
+const dismissedWazePrompts = new Set();
+let postTripCrowd = '';
+let postTripRamp = '';
 
 // Interactive Route & Stop Editor state
 let isEditingRoute = false;
@@ -63,12 +88,39 @@ let draftLine = null;
 // GPS beacon state
 let beaconWatchId = null;
 let lastBeaconSentAt = 0;
+let beaconStartedAt = 0;
+let beaconManualEco = false;
+let batteryLow = false;
+let batteryLevelPct = null;
+
+// Student account & interactive guided tour state
+let currentAccount = null;
+let tourStepIdx = 0;
+let tourActive = false;
 
 // DOM elements
 const $ = id => document.getElementById(id);
 const els = {
   connBadge: $('connBadge'),
   connLabel: $('connLabel'),
+  btnAccount: $('btnAccount'),
+  accountBtnIcon: $('accountBtnIcon'),
+  accountBtnLabel: $('accountBtnLabel'),
+  accountPtsPill: $('accountPtsPill'),
+  btnMenu: $('btnMenu'),
+  menuModal: $('menuModal'),
+  btnCloseMenu: $('btnCloseMenu'),
+  demoMenuTitle: $('demoMenuTitle'),
+  themeMenuIcon: $('themeMenuIcon'),
+  themeMenuTitle: $('themeMenuTitle'),
+  editMenuTitle: $('editMenuTitle'),
+  serverUrlForm: $('serverUrlForm'),
+  serverUrlInput: $('serverUrlInput'),
+  serverUrlStatus: $('serverUrlStatus'),
+  btnClearServerUrl: $('btnClearServerUrl'),
+  btnShiftChip: $('btnShiftChip'),
+  shiftChipText: $('shiftChipText'),
+  btnTour: $('btnTour'),
   btnA11y: $('btnA11y'),
   a11yCountBadge: $('a11yCountBadge'),
   btnDemo: $('btnDemo'),
@@ -107,17 +159,37 @@ const els = {
   rampBadge: $('rampBadge'),
   ageLabel: $('ageLabel'),
   heroSummary: $('heroSummary'),
+  confidenceWrap: $('confidenceWrap'),
   confidenceBar: $('confidenceBar'),
   confidenceFill: $('confidenceFill'),
   confidenceText: $('confidenceText'),
   btnSpeakStatus: $('btnSpeakStatus'),
   btnConfirmLatest: $('btnConfirmLatest'),
   confirmCount: $('confirmCount'),
+  btnDismissLatest: $('btnDismissLatest'),
+  dismissCount: $('dismissCount'),
   btnShareWhatsApp: $('btnShareWhatsApp'),
+  historicalStrip: $('historicalStrip'),
+  historicalBadge: $('historicalBadge'),
+  historicalText: $('historicalText'),
   ondeStrip: $('ondeStrip'),
   ondeSummary: $('ondeSummary'),
+  wazePromptCard: $('wazePromptCard'),
+  wazePromptTag: $('wazePromptTag'),
+  wazePromptTitle: $('wazePromptTitle'),
+  wazePromptSub: $('wazePromptSub'),
+  btnCloseWazePrompt: $('btnCloseWazePrompt'),
+  btnWazeYes: $('btnWazeYes'),
+  btnWazeGone: $('btnWazeGone'),
+  postTripCard: $('postTripCard'),
+  postTripTitle: $('postTripTitle'),
+  btnClosePostTrip: $('btnClosePostTrip'),
+  btnSendPostTrip: $('btnSendPostTrip'),
+  btnSkipPostTrip: $('btnSkipPostTrip'),
   beaconPanel: $('beaconPanel'),
   beaconMessage: $('beaconMessage'),
+  beaconPowerBadge: $('beaconPowerBadge'),
+  btnBeaconEco: $('btnBeaconEco'),
   btnStopBeacon: $('btnStopBeacon'),
   btnOnde: $('btnOnde'),
   btnSawBus: $('btnSawBus'),
@@ -132,7 +204,9 @@ const els = {
   levelFill: $('levelFill'),
   levelHint: $('levelHint'),
   nickForm: $('nickForm'),
+  nickFormLabel: $('nickFormLabel'),
   nickInput: $('nickInput'),
+  nickSubmitBtn: $('nickSubmitBtn'),
   leaderboardList: $('leaderboardList'),
   reportModal: $('reportModal'),
   modalTitle: $('modalTitle'),
@@ -157,11 +231,65 @@ const els = {
   btnA11ySpeakNow: $('btnA11ySpeakNow'),
   btnA11ySwitchLine: $('btnA11ySwitchLine'),
   btnA11yReset: $('btnA11yReset'),
+  btnOlheirosAccount: $('btnOlheirosAccount'),
+  btnOlheirosRewards: $('btnOlheirosRewards'),
+  accountModal: $('accountModal'),
+  btnCloseAccount: $('btnCloseAccount'),
+  authGuestView: $('authGuestView'),
+  authSignedInView: $('authSignedInView'),
+  authModeRegisterBtn: $('authModeRegisterBtn'),
+  authModeLoginBtn: $('authModeLoginBtn'),
+  authErrorBox: $('authErrorBox'),
+  registerForm: $('registerForm'),
+  regNick: $('regNick'),
+  regNickHint: $('regNickHint'),
+  regEmail: $('regEmail'),
+  regCourse: $('regCourse'),
+  regPassword: $('regPassword'),
+  loginForm: $('loginForm'),
+  loginEmail: $('loginEmail'),
+  loginPassword: $('loginPassword'),
+  accAvatarBadge: $('accAvatarBadge'),
+  accDisplayName: $('accDisplayName'),
+  accEmailLine: $('accEmailLine'),
+  accCourseLine: $('accCourseLine'),
+  accPointsHero: $('accPointsHero'),
+  accBadgesRow: $('accBadgesRow'),
+  btnPortalGoRewards: $('btnPortalGoRewards'),
+  btnPortalReplayTour: $('btnPortalReplayTour'),
+  btnLogout: $('btnLogout'),
+  adminActiveBanner: $('adminActiveBanner'),
+  adminUnlockBox: $('adminUnlockBox'),
+  adminUnlockForm: $('adminUnlockForm'),
+  adminKeyInput: $('adminKeyInput'),
+  scoreBalanceVal: $('scoreBalanceVal'),
+  scoreXpVal: $('scoreXpVal'),
+  scoreRankVal: $('scoreRankVal'),
+  scoreReportsVal: $('scoreReportsVal'),
+  scoreLevelTitle: $('scoreLevelTitle'),
+  scoreNextHint: $('scoreNextHint'),
+  scoreLevelFill: $('scoreLevelFill'),
+  rewardsWalletBalance: $('rewardsWalletBalance'),
+  rewardsWalletHint: $('rewardsWalletHint'),
+  rewardsCatalogList: $('rewardsCatalogList'),
+  myVouchersList: $('myVouchersList'),
+  tourOverlay: $('tourOverlay'),
+  tourSpotlight: $('tourSpotlight'),
+  tourStepPill: $('tourStepPill'),
+  tourTitle: $('tourTitle'),
+  tourBody: $('tourBody'),
+  tourDots: $('tourDots'),
+  btnTourSkip: $('btnTourSkip'),
+  btnTourPrev: $('btnTourPrev'),
+  btnTourNext: $('btnTourNext'),
   toastStack: $('toastStack')
 };
 
 const reportTrap = createFocusTrap(els.reportModal, () => closeReportModal());
 const a11yTrap = createFocusTrap(els.a11yModal, () => closeA11yModal());
+const accountTrap = createFocusTrap(els.accountModal, () => closeAccountModal());
+const menuTrap = createFocusTrap(els.menuModal, () => closeMenuModal());
+const tourTrap = createFocusTrap(els.tourOverlay, () => closeTour(true));
 
 const sync = new CircularSyncClient({
   onSnapshot: snap => {
@@ -171,15 +299,19 @@ const sync = new CircularSyncClient({
     renderAll();
     maybeAutoSpeak(prevSightingId, snap);
   },
+  onAccount: acc => {
+    if (acc) setAccountState(acc);
+  },
   onConnectionChange: mode => {
-    els.connBadge.className = 'pill';
+    els.connBadge.className = 'conn-dot-badge';
     if (mode === 'live' || mode === 'poll') {
       els.connBadge.classList.add('pill-live');
-      els.connLabel.textContent = mode === 'live' ? 'Ao vivo' : 'Conectado';
+      els.connLabel.textContent = mode === 'live' ? 'Ao vivo' : 'Online';
     } else if (mode === 'local') {
       els.connBadge.classList.add('pill-local');
-      els.connLabel.textContent = 'Modo local';
+      els.connLabel.textContent = 'Offline';
     } else {
+      els.connBadge.classList.add('pill-connecting');
       els.connLabel.textContent = 'Conectando…';
     }
   }
@@ -224,10 +356,11 @@ function escapeHtml(str) {
 function getRouteStrokeColor() {
   const prefs = getA11yPrefs();
   if (prefs.colorblindSafe) return '#0072b2';
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   if (prefs.highContrast) {
-    return document.documentElement.getAttribute('data-theme') === 'dark' ? '#69f0ae' : '#00441b';
+    return isDark ? '#90c2ff' : '#0d1b36';
   }
-  return '#157347';
+  return isDark ? '#3b82f6' : '#1b2d4f';
 }
 
 function refreshMapColors() {
@@ -287,7 +420,8 @@ function syncRouteFromSnapshot(snap) {
 // Theme
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
-  els.btnTheme.textContent = theme === 'dark' ? '☀️' : '🌙';
+  if (els.themeMenuIcon) els.themeMenuIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
+  if (els.themeMenuTitle) els.themeMenuTitle.textContent = theme === 'dark' ? 'Mudar para tema Claro' : 'Mudar para tema Escuro';
   els.btnTheme.setAttribute('aria-pressed', String(theme === 'dark'));
   saveTheme(theme);
   refreshMapColors();
@@ -464,6 +598,57 @@ function rebuildOfficialMapLayers() {
   }
 }
 
+function cancelBusGlide() {
+  if (busGlideRaf != null) {
+    cancelAnimationFrame(busGlideRaf);
+    busGlideRaf = null;
+  }
+}
+
+function glideBusMarker(targetS, targetLat, targetLng, movementState) {
+  if (!busMarker) return;
+  cancelBusGlide();
+
+  const reduced = getA11yPrefs().reducedMotion;
+  if (movementState !== 'moving' || reduced || busVisualS == null || targetS == null) {
+    busVisualS = targetS;
+    busMarker.setLatLng([targetLat, targetLng]);
+    return;
+  }
+
+  const fwd = forwardLoopDistance(prepared.length, busVisualS, targetS);
+  if (fwd < 2 || fwd > 500) {
+    busVisualS = targetS;
+    busMarker.setLatLng([targetLat, targetLng]);
+    return;
+  }
+
+  const startS = busVisualS;
+  const durationMs = 1550;
+  const started = performance.now();
+
+  const step = nowTs => {
+    if (!busMarker) {
+      busGlideRaf = null;
+      return;
+    }
+    const t = Math.min(1, (nowTs - started) / durationMs);
+    const eased = 1 - Math.pow(1 - t, 3); // smooth cubic ease-out along road curve
+    const curS = (startS + fwd * eased) % prepared.length;
+    busVisualS = curS;
+    const pt = pointAtDistance(prepared, curS);
+    busMarker.setLatLng([pt.lat, pt.lng]);
+    if (t < 1) {
+      busGlideRaf = requestAnimationFrame(step);
+    } else {
+      busVisualS = targetS;
+      busMarker.setLatLng([targetLat, targetLng]);
+      busGlideRaf = null;
+    }
+  };
+  busGlideRaf = requestAnimationFrame(step);
+}
+
 function updateMap() {
   if (!map || !snapshot || isEditingRoute) return;
 
@@ -475,7 +660,7 @@ function updateMap() {
       el.classList.toggle('is-mine', st.id === myStopId);
       el.classList.toggle('has-onde', st.waiting > 0);
     }
-    const etaStr = st.etaMin == null ? 'sem sinal' : st.etaMin === 0 ? 'aqui agora!' : `~${st.etaMin} min`;
+    const etaStr = st.etaMin == null ? 'sem sinal' : st.etaMin === 0 ? 'aqui agora!' : `~${st.etaRangeLabel || st.etaMin} min`;
     const waitStr = st.waiting > 0 ? ` · ❓${st.waiting}` : '';
     m.setTooltipContent(`${st.order}. ${st.shortName} (${etaStr}${waitStr})`);
   }
@@ -505,12 +690,15 @@ function updateMap() {
         icon: window.L.divIcon({ className: '', html, iconSize: [44, 44], iconAnchor: [22, 22] })
       }).addTo(map);
       busMarker.bindTooltip(tooltipText, { direction: 'top', offset: [0, -18] });
+      busVisualS = bus.s;
     } else {
-      busMarker.setLatLng([bus.lat, bus.lng]);
       busMarker.setIcon(window.L.divIcon({ className: '', html, iconSize: [44, 44], iconAnchor: [22, 22] }));
       busMarker.setTooltipContent(tooltipText);
+      glideBusMarker(bus.s, bus.lat, bus.lng, mState);
     }
   } else if (busMarker) {
+    cancelBusGlide();
+    busVisualS = null;
     map.removeLayer(busMarker);
     busMarker = null;
   }
@@ -682,12 +870,17 @@ function addDraftStop(lat, lng) {
 }
 
 function openRouteEditor() {
+  if (!currentAccount?.isAdmin) {
+    toast('Acesso restrito: apenas administradores podem editar as paradas oficiais.', 'assertive');
+    return;
+  }
   isEditingRoute = true;
   switchView('map');
   draftStops = allRouteStops.map(s => ({ ...s }));
   els.editorLoopMin.value = String(snapshot?.campus?.typicalLoopMinutes || UFRPE_CAMPUS.typicalLoopMinutes || 25);
   els.btnEditRoute.setAttribute('aria-pressed', 'true');
-  els.btnEditRoute.textContent = '✓ Editando';
+  if (els.editMenuTitle) els.editMenuTitle.textContent = '✓ Sair da edição de paradas';
+  closeMenuModal();
   els.editMapBanner.classList.remove('hidden');
   els.routeEditorCard.classList.remove('hidden');
   els.leafletMap.classList.add('editing-route');
@@ -696,14 +889,14 @@ function openRouteEditor() {
   renderDraftList();
   renderDraftMapLayers();
   if (map) setTimeout(() => map.invalidateSize(), 60);
-  toast('Modo edição ativado: clique no mapa para marcar ou arraste os pinos.');
+  toast('Modo edição (Admin) ativado: clique no mapa para marcar ou arraste os pinos.');
 }
 
 function closeRouteEditor(silent = false) {
   isEditingRoute = false;
   clearDraftMapLayers();
   els.btnEditRoute.setAttribute('aria-pressed', 'false');
-  els.btnEditRoute.textContent = '✏️ Editar paradas';
+  if (els.editMenuTitle) els.editMenuTitle.textContent = 'Editar paradas oficiais (Admin)';
   els.editMapBanner.classList.add('hidden');
   els.routeEditorCard.classList.add('hidden');
   els.leafletMap.classList.remove('editing-route');
@@ -786,10 +979,10 @@ function copyDraftJson() {
 function renderSchematic() {
   if (!snapshot) return;
   const rows = snapshot.stops.map(st => {
-    const etaText = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `~${st.etaMin} min`;
+    const etaText = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `${st.etaRangeLabel || '~' + st.etaMin} min`;
     const waitChip = st.waiting > 0 ? `<span class="badge badge-sight">❓ ${st.waiting}</span>` : '';
     const busChip = st.isBusHere ? `<span class="badge badge-gps">🚌 Agora</span>` : '';
-    const aria = `Parada ${st.order}, ${st.shortName}, ${st.etaMin == null ? 'sem estimativa' : st.etaMin === 0 ? 'Circular chegando agora' : `estimativa de ${st.etaMin} minutos`}${st.waiting > 0 ? `, ${st.waiting} aguardando` : ''}`;
+    const aria = `Parada ${st.order}, ${st.shortName}, ${st.etaMin == null ? 'sem estimativa' : st.etaMin === 0 ? 'Circular chegando agora' : `estimativa entre ${st.etaMinLow} e ${st.etaMinHigh} minutos`}${st.waiting > 0 ? `, ${st.waiting} aguardando` : ''}`;
     return `
       <button type="button" class="sch-node ${st.id === myStopId ? 'is-mine' : ''} ${st.isBusHere ? 'is-bus' : ''}" data-sch-stop="${st.id}" aria-label="${escapeHtml(aria)}" aria-pressed="${st.id === myStopId}">
         <span class="sch-dot" aria-hidden="true"></span>
@@ -824,8 +1017,12 @@ function renderShiftBar() {
   const sched = snapshot.schedule;
   const isNight = sched.shift === 'night';
   els.shiftBar.classList.toggle('is-night', isNight);
-  const modeNote = sched.mode === 'auto' ? ` · Agora ${snapshot.clock.hhmm}` : ' · Visualização manual';
+  const modeNote = sched.mode === 'auto' ? ` · Agora ${snapshot.clock.hhmm}` : ' · Manual';
   els.shiftLabel.textContent = `${sched.label}${modeNote}`;
+  if (els.shiftChipText) {
+    els.shiftChipText.textContent = isNight ? `🌙 19h–22h30` : `☀️ 07h–19h`;
+  }
+  els.btnShiftChip?.classList.toggle('is-night', isNight);
   document.querySelectorAll('.shift-pill').forEach(btn => {
     const active = btn.dataset.shift === (sched.mode || 'auto');
     btn.classList.toggle('active', active);
@@ -842,9 +1039,11 @@ function renderHero() {
 
   els.btnDemo.classList.toggle('active-demo', Boolean(snapshot.demoActive));
   els.btnDemo.setAttribute('aria-pressed', String(Boolean(snapshot.demoActive)));
-  els.btnDemo.innerHTML = snapshot.demoActive
-    ? '⏹ <span class="hide-xs">Parar teste</span>'
-    : '▶ <span class="hide-xs">Simular</span>';
+  if (els.demoMenuTitle) {
+    els.demoMenuTitle.textContent = snapshot.demoActive
+      ? '⏹ Parar simulação em andamento'
+      : 'Simular o Circular (modo teste)';
+  }
 
   if (snapshot.activeAlert) {
     const meta = alertMeta(snapshot.activeAlert.kind);
@@ -863,6 +1062,9 @@ function renderHero() {
     els.heroEtaValue.textContent = 'AGORA';
     els.heroEtaUnit.textContent = 'na parada!';
     els.heroEtaBox.classList.add('eta-now');
+  } else if (myStop.etaMinLow != null && myStop.etaMinHigh > myStop.etaMinLow) {
+    els.heroEtaValue.textContent = `${myStop.etaMinLow}–${myStop.etaMinHigh}`;
+    els.heroEtaUnit.textContent = 'min p/ você';
   } else {
     els.heroEtaValue.textContent = `~${myStop.etaMin}`;
     els.heroEtaUnit.textContent = 'min p/ você';
@@ -888,7 +1090,9 @@ function renderHero() {
           ? 'badge badge-moving'
           : 'badge badge-neutral';
     els.movementBadge.textContent = bus.movementLabel;
-    if (bus.movementState === 'stopped') {
+    if (bus.departedByPeers) {
+      els.heroSummary.innerHTML = `Colegas avisaram que o Circular <strong>já saiu de ${escapeHtml(bus.lastStop.shortName)}</strong>, seguindo para <strong>${escapeHtml(bus.nextStop.shortName)}</strong>.`;
+    } else if (bus.movementState === 'stopped') {
       const waitNote = bus.estWaitLeftMin ? ` (espera estimada restante: ~${bus.estWaitLeftMin} min)` : ' (costuma aguardar ~10 min)';
       els.heroSummary.innerHTML = `Circular <strong>parado em ${escapeHtml(bus.lastStop.shortName)}</strong>${waitNote}. Próxima parada: <strong>${escapeHtml(bus.nextStop.shortName)}</strong>.`;
     } else if (bus.movementState === 'moving') {
@@ -907,7 +1111,7 @@ function renderHero() {
   } else {
     els.sourceBadge.classList.add('badge-neutral');
     els.sourceBadge.textContent = snapshot.clock.inOperatingWindow ? '⏳ Sem relato recente' : '🌙 Fora do expediente';
-    els.heroSummary.innerHTML = `Ainda sem sinal do Circular nos últimos 35 min. Toque em <strong>"Onde?"</strong> ou <strong>"Vi o Circular!"</strong> para atualizar o campus.`;
+    els.heroSummary.innerHTML = `Ainda sem sinal do Circular nos últimos 35 min. Toque em <strong>"Onde?"</strong> ou <strong>"Vi o Circular!"</strong> para ativar a rede.`;
   }
 
   if (bus.crowding) {
@@ -927,20 +1131,55 @@ function renderHero() {
   els.ageLabel.textContent = bus.ageSec != null ? formatAge(bus.ageSec) : '';
 
   const pct = Math.round((bus.confidence || 0) * 100);
+  els.confidenceWrap?.classList.toggle('hidden', pct === 0);
   els.confidenceFill.style.width = `${pct}%`;
   els.confidenceBar.setAttribute('aria-valuenow', String(pct));
-  els.confidenceText.textContent = pct > 0 ? `${pct}% confiança` : bus.confidenceLabel;
+  els.confidenceText.textContent = pct > 0 ? `${pct}% confiança` : '';
 
+  // Waze-style bilateral validation buttons ("👍 Ainda está lá" + "💨 Já saiu")
   const profile = loadProfile();
-  if (bus.latestSighting && bus.latestSighting.deviceId !== profile.deviceId) {
-    const already = (bus.latestSighting.confirmations || []).includes(profile.deviceId);
-    els.btnConfirmLatest.classList.remove('hidden');
-    els.btnConfirmLatest.disabled = already;
-    els.confirmCount.textContent = `(${1 + (bus.latestSighting.confirmations || []).length})`;
-    els.btnConfirmLatest.dataset.sightingId = bus.latestSighting.id;
+  if (bus.latestSighting) {
+    const ls = bus.latestSighting;
+    const isAuthor = ls.deviceId === profile.deviceId;
+    const alreadyConf = (ls.confirmations || []).includes(profile.deviceId);
+    const alreadyDism = (ls.dismissals || []).includes(profile.deviceId);
+
+    if (!isAuthor) {
+      els.btnConfirmLatest.classList.remove('hidden');
+      els.btnConfirmLatest.disabled = alreadyConf;
+      els.confirmCount.textContent = `(${1 + (ls.confirmations || []).length})`;
+      els.btnConfirmLatest.dataset.sightingId = ls.id;
+    } else {
+      els.btnConfirmLatest.classList.add('hidden');
+    }
+
+    els.btnDismissLatest.classList.remove('hidden');
+    els.btnDismissLatest.disabled = alreadyDism;
+    const dCount = (ls.dismissals || []).length;
+    els.dismissCount.textContent = dCount > 0 ? `(${dCount})` : '';
+    els.btnDismissLatest.dataset.sightingId = ls.id;
   } else {
     els.btnConfirmLatest.classList.add('hidden');
+    els.btnDismissLatest.classList.add('hidden');
   }
+
+  // Google Maps-inspired Historical Campus Pattern Strip (prominent on cold start, transparent always)
+  if (snapshot.historical?.summary) {
+    const isCold = bus.source === 'unknown';
+    els.historicalStrip.classList.remove('hidden');
+    els.historicalStrip.classList.toggle('is-coldstart', isCold);
+    els.historicalBadge.textContent = isCold
+      ? '📊 Padrão histórico (não é ao vivo)'
+      : snapshot.historical.isObserved
+        ? `📊 Histórico (${snapshot.historical.observedSamples} amostras)`
+        : '📊 Histórico do horário';
+    els.historicalText.textContent = snapshot.historical.summary;
+  } else {
+    els.historicalStrip.classList.add('hidden');
+  }
+
+  renderWazePrompt();
+  updateBeaconPowerUI();
 
   const totalWait = snapshot.onde.totalWaiting;
   els.ondeStrip.classList.toggle('active', totalWait > 0);
@@ -959,10 +1198,110 @@ function renderHero() {
   }
 }
 
+function renderWazePrompt() {
+  if (!snapshot?.bus || snapshot.bus.source !== 'sighting' || !snapshot.bus.latestSighting) {
+    els.wazePromptCard.classList.add('hidden');
+    return;
+  }
+  const latest = snapshot.bus.latestSighting;
+  const ageSec = snapshot.bus.ageSec ?? 9999;
+  const profile = loadProfile();
+  const alreadyVoted =
+    (latest.confirmations || []).includes(profile.deviceId) ||
+    (latest.dismissals || []).includes(profile.deviceId);
+
+  if (ageSec > 12 * 60 || alreadyVoted || dismissedWazePrompts.has(latest.id)) {
+    els.wazePromptCard.classList.add('hidden');
+    return;
+  }
+
+  const stop = activeStops.find(s => s.id === latest.stopId);
+  if (!stop) {
+    els.wazePromptCard.classList.add('hidden');
+    return;
+  }
+
+  let nearViaGps = false;
+  let distM = null;
+  if (lastUserCoords) {
+    distM = Math.round(haversineMetres(lastUserCoords.lat, lastUserCoords.lng, stop.lat, stop.lng));
+    nearViaGps = distM <= 120;
+  }
+  const atSelectedStop = myStopId === stop.id;
+  if (!nearViaGps && !atSelectedStop) {
+    els.wazePromptCard.classList.add('hidden');
+    return;
+  }
+
+  const isAuthor = latest.deviceId === profile.deviceId;
+  if (isAuthor && latest.status !== 'parado') {
+    els.wazePromptCard.classList.add('hidden');
+    return;
+  }
+
+  els.wazePromptCard.classList.remove('hidden');
+  els.wazePromptCard.dataset.sightingId = latest.id;
+  els.wazePromptTag.textContent = nearViaGps
+    ? `📍 Você está a ${distM}m de ${stop.shortName}`
+    : `📍 Sua parada: ${stop.shortName}`;
+
+  if (isAuthor) {
+    els.wazePromptTitle.textContent = `O Circular já saiu de ${stop.shortName}?`;
+    els.wazePromptSub.textContent = 'Se ele partiu antes dos 10 min habituais, avise em 1 toque para atualizar o mapa.';
+    els.btnWazeYes.classList.add('hidden');
+    els.btnWazeGone.classList.remove('hidden');
+  } else {
+    els.wazePromptTitle.textContent = `O Circular ainda está em ${stop.shortName}?`;
+    els.wazePromptSub.textContent = `Relatado ${formatAge(ageSec)} por ${latest.nickname}. Sua validação ajuda todo o campus.`;
+    els.btnWazeYes.classList.remove('hidden');
+    els.btnWazeGone.classList.remove('hidden');
+  }
+}
+
+function openPostTripPrompt(titleText = 'Como estava o Circular agora?') {
+  postTripCrowd = '';
+  postTripRamp = '';
+  els.postTripTitle.textContent = titleText;
+  els.postTripCard.querySelectorAll('.pt-crowd-chip, .pt-ramp-chip').forEach(b => {
+    b.classList.remove('active');
+    b.setAttribute('aria-pressed', 'false');
+  });
+  els.btnSendPostTrip.disabled = true;
+  els.postTripCard.classList.remove('hidden');
+}
+
+function closePostTripPrompt() {
+  els.postTripCard.classList.add('hidden');
+}
+
+function getBeaconIntervalMs() {
+  if (beaconManualEco || batteryLow) return 25_000;
+  if (snapshot?.bus?.movementState === 'stopped') return 20_000;
+  return 6_000;
+}
+
+function updateBeaconPowerUI() {
+  if (!els.beaconPowerBadge) return;
+  const intervalSec = Math.round(getBeaconIntervalMs() / 1000);
+  const battNote = batteryLevelPct != null ? ` · ${batteryLevelPct}%` : '';
+  if (beaconManualEco || batteryLow) {
+    els.beaconPowerBadge.textContent = `🔋 Economia de bateria · ${intervalSec}s${battNote}`;
+    els.beaconPowerBadge.className = 'badge badge-sight';
+  } else if (snapshot?.bus?.movementState === 'stopped') {
+    els.beaconPowerBadge.textContent = `🔋 Parado no ponto · ${intervalSec}s${battNote}`;
+    els.beaconPowerBadge.className = 'badge badge-eco';
+  } else {
+    els.beaconPowerBadge.textContent = `🔋 GPS adaptativo · ${intervalSec}s${battNote}`;
+    els.beaconPowerBadge.className = 'badge badge-eco';
+  }
+  els.btnBeaconEco.classList.toggle('active', beaconManualEco);
+  els.btnBeaconEco.setAttribute('aria-pressed', String(beaconManualEco));
+}
+
 function renderStopsList() {
   if (!snapshot) return;
   els.stopsList.innerHTML = snapshot.stops.map(st => {
-    const etaStr = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `~${st.etaMin}m`;
+    const etaStr = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `${st.etaRangeLabel || '~' + st.etaMin}m`;
     const badges = [
       st.isBusHere ? '<span class="badge badge-gps">🚌 Agora</span>' : '',
       st.dayOnly ? '<span class="badge badge-neutral">☀️ 07h–19h</span>' : '',
@@ -1005,11 +1344,12 @@ function renderStopsList() {
   els.stopsList.querySelectorAll('[data-quick-saw]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const sid = btn.dataset.quickSaw;
-      const res = await sync.post('/api/sighting', { stopId: sid, status: 'passou' });
+      const res = await sync.post('/api/sighting', { stopId: sid, status: 'parado' });
       if (res.ok) {
         const st = activeStops.find(x => x.id === sid);
         toast(`Avistamento enviado em ${st?.shortName || sid}! (+${res.xpEarned || 15} XP)`);
         renderProfile();
+        openPostTripPrompt(`Como estava o Circular em ${st?.shortName || 'essa parada'}?`);
       } else {
         toast(res.error || 'Não foi possível enviar.');
       }
@@ -1038,7 +1378,9 @@ function renderFeed() {
     if (item.type === 'sighting') {
       const s = item.data;
       const confCount = 1 + (s.confirmations || []).length;
+      const dismCount = (s.dismissals || []).length;
       const canConfirm = s.deviceId !== profile.deviceId && !(s.confirmations || []).includes(profile.deviceId);
+      const canDismiss = !(s.dismissals || []).includes(profile.deviceId);
       const rampText = s.accessibility ? ` · ${rampAccessibilityLabel(s.accessibility)}` : '';
       return `
         <div class="feed-item">
@@ -1049,9 +1391,14 @@ function renderFeed() {
           ${s.note ? `<div class="muted-meta">"${escapeHtml(s.note)}"</div>` : ''}
           <div class="feed-actions">
             <span class="muted-meta">por ${escapeHtml(s.nickname)} ${s.crowding ? '· ' + crowdAccessibleLabel(s.crowding) : ''}${rampText}</span>
-            ${canConfirm
-              ? `<button type="button" class="stop-quick-btn" data-confirm-id="${s.id}">✅ +1 (${confCount})</button>`
-              : `<span class="badge badge-gps">✓ ${confCount} ${confCount === 1 ? 'relato' : 'confirmações'}</span>`}
+            <div class="feed-vote-btns">
+              ${canConfirm
+                ? `<button type="button" class="stop-quick-btn" data-confirm-id="${s.id}">👍 ${confCount}</button>`
+                : `<span class="badge badge-gps">✓ ${confCount}</span>`}
+              ${canDismiss
+                ? `<button type="button" class="stop-quick-btn btn-mini-dismiss" data-dismiss-id="${s.id}">💨 Já saiu${dismCount ? ` (${dismCount})` : ''}</button>`
+                : `<span class="badge badge-sight">💨 ${dismCount}</span>`}
+            </div>
           </div>
         </div>`;
     }
@@ -1095,6 +1442,18 @@ function renderFeed() {
       }
     });
   });
+
+  els.feedList.querySelectorAll('[data-dismiss-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const res = await sync.post('/api/dismiss', { sightingId: btn.dataset.dismissId });
+      if (res.ok) {
+        toast(`Atualizado: avisado que o Circular já saiu! (+${res.xpEarned || 6} XP)`);
+        renderProfile();
+      } else {
+        toast(res.error || 'Não foi possível atualizar.');
+      }
+    });
+  });
 }
 
 function renderProfile() {
@@ -1108,7 +1467,17 @@ function renderProfile() {
     ? `Faltam ${lvl.next.minXp - lvl.xp} XP para "${lvl.next.title}"`
     : 'Nível máximo alcançado na UFRPE! 🏆';
   if (document.activeElement !== els.nickInput) {
-    els.nickInput.value = profile.nickname || '';
+    els.nickInput.value = currentAccount ? currentAccount.nickname : (profile.nickname || '');
+  }
+  const lockedByAccount = Boolean(currentAccount);
+  els.nickInput.disabled = lockedByAccount;
+  if (els.nickSubmitBtn) els.nickSubmitBtn.disabled = lockedByAccount;
+  if (els.nickFormLabel) {
+    els.nickFormLabel.textContent = lockedByAccount
+      ? (currentAccount.isUfrpeEmail
+          ? '🎓 Nome pareado à sua conta institucional UFRPE'
+          : '👤 Nome vinculado à sua conta cadastrada')
+      : 'Seu nome no ranking (nomes reais; termos impróprios são bloqueados)';
   }
 
   if (!snapshot) return;
@@ -1117,11 +1486,346 @@ function renderProfile() {
     els.leaderboardList.innerHTML = `<div class="empty-state">Seja o primeiro Olheiro da Rural no ranking hoje!</div>`;
     return;
   }
-  els.leaderboardList.innerHTML = lb.map(item => `
-    <div class="lb-row">
-      <div><strong>#${item.rank}</strong> ${item.level.badge} ${escapeHtml(item.nickname)}</div>
-      <div class="xp-pill">${item.xp} XP</div>
-    </div>`).join('');
+  els.leaderboardList.innerHTML = lb.map(item => {
+    const badgesStr = (item.badges || []).length
+      ? ` <span class="muted-meta">${item.badges.map(b => escapeHtml(b)).join(' ')}</span>`
+      : '';
+    return `
+      <div class="lb-row">
+        <div><strong>#${item.rank}</strong> ${item.level.badge} ${escapeHtml(item.nickname)}${badgesStr}</div>
+        <div class="xp-pill">${item.xp} XP</div>
+      </div>`;
+  }).join('');
+
+  renderAccountPortal();
+}
+
+// =========================================================================
+// Student Account Portal (Optional Login, Score Dashboard & Rewards Exchange)
+// =========================================================================
+function setAccountState(acc) {
+  currentAccount = acc || null;
+  if (currentAccount) {
+    const profile = loadProfile();
+    profile.nickname = currentAccount.nickname || profile.nickname;
+    profile.xp = currentAccount.xp ?? profile.xp;
+    profile.pointsBalance = currentAccount.pointsBalance ?? profile.pointsBalance;
+    profile.reports = currentAccount.reports ?? profile.reports;
+    saveProfile(profile);
+  }
+  renderAccountHeader();
+  renderAccountPortal();
+}
+
+function renderAccountHeader() {
+  const isAdmin = Boolean(currentAccount?.isAdmin);
+  els.btnEditRoute.classList.toggle('hidden', !isAdmin);
+  if (!isAdmin && isEditingRoute) {
+    closeRouteEditor(true);
+  }
+  if (currentAccount) {
+    els.accountBtnIcon.textContent = isAdmin ? '🛡️' : currentAccount.isUfrpeEmail ? '🎓' : '👤';
+    const first = String(currentAccount.nickname || 'Conta').split(' ')[0].slice(0, 12);
+    els.accountBtnLabel.textContent = first;
+    els.accountPtsPill.textContent = `${currentAccount.pointsBalance || 0} pts`;
+    els.accountPtsPill.classList.remove('hidden');
+  } else {
+    els.accountBtnIcon.textContent = '👤';
+    els.accountBtnLabel.textContent = 'Entrar';
+    els.accountPtsPill.classList.add('hidden');
+  }
+}
+
+async function refreshAccountState() {
+  const token = loadAuthToken();
+  if (!token) {
+    setAccountState(null);
+    return;
+  }
+  const res = await sync.post('/api/account/me', {});
+  if (res.ok && res.authenticated && res.account) {
+    setAccountState(res.account);
+  } else if (res.ok && res.authenticated === false) {
+    saveAuthToken('');
+    setAccountState(null);
+  }
+}
+
+function setAuthFormMode(mode) {
+  const isReg = mode === 'register';
+  els.authModeRegisterBtn.classList.toggle('active', isReg);
+  els.authModeLoginBtn.classList.toggle('active', !isReg);
+  els.authModeRegisterBtn.setAttribute('aria-selected', String(isReg));
+  els.authModeLoginBtn.setAttribute('aria-selected', String(!isReg));
+  els.registerForm.classList.toggle('hidden', !isReg);
+  els.loginForm.classList.toggle('hidden', isReg);
+  els.authErrorBox.classList.add('hidden');
+}
+
+function showAuthError(msg) {
+  els.authErrorBox.textContent = msg;
+  els.authErrorBox.classList.remove('hidden');
+}
+
+function switchPortalTab(tabName) {
+  document.querySelectorAll('.portal-tab').forEach(btn => {
+    const on = btn.dataset.portalTab === tabName;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll('.portal-pane').forEach(pane => {
+    pane.classList.toggle('active', pane.id === `portalPane-${tabName}`);
+  });
+  renderAccountPortal();
+}
+
+function openAccountModal(initialTab = 'auth') {
+  renderAccountPortal();
+  switchPortalTab(initialTab);
+  els.accountModal.classList.remove('hidden');
+  accountTrap.activate();
+  refreshAccountState();
+}
+
+function closeAccountModal() {
+  if (els.accountModal.classList.contains('hidden')) return;
+  els.accountModal.classList.add('hidden');
+  accountTrap.deactivate();
+}
+
+function renderAccountPortal() {
+  if (!els.accountModal) return;
+  const profile = loadProfile();
+  const signedIn = Boolean(currentAccount);
+
+  els.authGuestView.classList.toggle('hidden', signedIn);
+  els.authSignedInView.classList.toggle('hidden', !signedIn);
+
+  const xp = signedIn ? (currentAccount.xp || 0) : (profile.xp || 0);
+  const balance = signedIn ? (currentAccount.pointsBalance || 0) : (profile.pointsBalance ?? profile.xp ?? 0);
+  const reports = signedIn ? (currentAccount.reports || 0) : (profile.reports || 0);
+  const lvl = levelForXp(xp);
+  const rank = signedIn && currentAccount.rank ? `#${currentAccount.rank}` : '—';
+
+  const isAdmin = Boolean(currentAccount?.isAdmin);
+  els.adminActiveBanner?.classList.toggle('hidden', !isAdmin);
+  els.adminUnlockBox?.classList.toggle('hidden', isAdmin);
+
+  if (signedIn) {
+    els.accAvatarBadge.textContent = lvl.badge;
+    els.accDisplayName.textContent = currentAccount.nickname;
+    els.accEmailLine.textContent = currentAccount.email;
+    els.accCourseLine.textContent = currentAccount.course || 'Campus Dois Irmãos · UFRPE';
+    els.accPointsHero.textContent = `${balance} pts`;
+    const badges = currentAccount.badges?.length
+      ? currentAccount.badges
+      : ['🌱 Olheiro Cadastrado'];
+    els.accBadgesRow.innerHTML = badges
+      .map(b => `<span class="ufrpe-badge-chip">${escapeHtml(b)}</span>`)
+      .join('');
+  } else if (els.regNick && !els.regNick.value && profile.nickname && profile.nickname !== 'Estudante Rural') {
+    els.regNick.value = profile.nickname;
+  }
+
+  // Score Dashboard Pane
+  els.scoreBalanceVal.textContent = `${balance} pts`;
+  els.scoreXpVal.textContent = `${xp} XP`;
+  els.scoreRankVal.textContent = rank;
+  els.scoreReportsVal.textContent = String(reports);
+  els.scoreLevelTitle.textContent = `${lvl.badge} ${lvl.title}`;
+  els.scoreLevelFill.style.width = `${Math.round(lvl.progress * 100)}%`;
+  els.scoreNextHint.textContent = lvl.next
+    ? `Faltam ${lvl.next.minXp - xp} XP p/ ${lvl.next.title}`
+    : 'Nível máximo UFRPE! 🏆';
+
+  // Rewards Exchange Pane
+  els.rewardsWalletBalance.textContent = `${balance} pts`;
+  els.rewardsWalletHint.textContent = signedIn ? 'Conta ativa · pronto p/ troca' : 'Entre na aba Conta p/ resgatar';
+  els.rewardsWalletHint.className = signedIn ? 'badge badge-gps' : 'badge badge-sight';
+
+  const catalog = snapshot?.rewardsCatalog || REWARDS_CATALOG;
+  const redemptions = signedIn ? (currentAccount.redemptions || []) : [];
+
+  els.rewardsCatalogList.innerHTML = catalog.map(r => {
+    const owned = !r.repeatable && redemptions.some(x => x.rewardId === r.id);
+    const canAfford = signedIn && !owned && balance >= r.cost;
+    const btnText = owned
+      ? '✓ Já desbloqueado'
+      : !signedIn
+        ? 'Entrar p/ trocar'
+        : balance >= r.cost
+          ? 'Resgatar agora'
+          : `Faltam ${r.cost - balance} pts`;
+    return `
+      <div class="reward-card">
+        <div class="reward-top">
+          <div class="reward-title-wrap">
+            <span class="reward-ico" aria-hidden="true">${r.icon}</span>
+            <div>
+              <strong style="font-size:0.86rem;">${escapeHtml(r.title)}</strong>
+              <div><span class="badge ${r.category === 'comunidade' ? 'badge-gps' : 'badge-history'}">${escapeHtml(r.tag)}</span></div>
+            </div>
+          </div>
+          <span class="reward-cost">${r.cost} pts</span>
+        </div>
+        <p class="reward-desc">${escapeHtml(r.description)}</p>
+        <div class="reward-foot">
+          <span class="muted-meta">${r.repeatable ? 'Resgate ilimitado com saldo' : 'Item único de perfil'}</span>
+          <button type="button" class="btn-redeem" data-redeem-id="${r.id}" ${owned || (signedIn && !canAfford) ? 'disabled' : ''}>${btnText}</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  els.rewardsCatalogList.querySelectorAll('[data-redeem-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!currentAccount) {
+        switchPortalTab('auth');
+        toast('Crie ou entre na sua conta grátis para resgatar recompensas!');
+        return;
+      }
+      const rewardId = btn.dataset.redeemId;
+      let note = '';
+      if (rewardId === 'voto_roadmap') {
+        note = window.prompt('Qual melhoria você gostaria de priorizar no Onde? UFRPE?') || '';
+      }
+      const res = await sync.post('/api/rewards/redeem', { rewardId, note });
+      if (res.ok) {
+        if (res.account) setAccountState(res.account);
+        renderProfile();
+        toast(`🎉 Resgate concluído! Código: ${res.redemption?.code || 'confirmado'}`);
+      } else {
+        toast(res.error || 'Não foi possível concluir o resgate.');
+      }
+    });
+  });
+
+  if (redemptions.length === 0) {
+    els.myVouchersList.innerHTML = `<div class="empty-state">Nenhum resgate ainda. Colabore relatando o Circular e troque seus pontos aqui!</div>`;
+  } else {
+    els.myVouchersList.innerHTML = redemptions.map(rd => {
+      const dt = new Date(rd.redeemedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      return `
+        <div class="voucher-card">
+          <div>
+            <strong style="font-size:0.82rem;">${rd.icon} ${escapeHtml(rd.title)}</strong>
+            <div class="muted-meta">${dt} · ${rd.cost} pts · ${escapeHtml(rd.tag || '')}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="voucher-code">${escapeHtml(rd.code)}</span>
+            <button type="button" class="btn-chip" data-copy-voucher="${escapeHtml(rd.code)}" aria-label="Copiar código ${escapeHtml(rd.code)}">📋</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    els.myVouchersList.querySelectorAll('[data-copy-voucher]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.copyVoucher;
+        navigator.clipboard?.writeText(code).then(
+          () => toast(`Código ${code} copiado!`),
+          () => toast(`Código: ${code}`)
+        );
+      });
+    });
+  }
+}
+
+// =========================================================================
+// Interactive First-Install Guided Tour (6 Accessible Steps + Spotlight)
+// =========================================================================
+const TOUR_STEPS = [
+  {
+    selector: null,
+    title: '🚌 Bem-vindo ao Onde? — Circular UFRPE!',
+    body: 'Agora com as cores oficiais da UFRPE (Azul & Ouro), este app mostra onde está o Circular no Campus Dois Irmãos com ajuda dos próprios estudantes — sem depender de Arduino. Vamos fazer um tour rápido de 30 segundos!'
+  },
+  {
+    selector: '.map-panel',
+    title: '🗺️ Rota 100% Interna & Turnos Diurno/Noturno',
+    body: 'O mapa segue as vias internas da UFRPE: 10 paradas das 07h às 19h (com Zootecnia e Pesca) e troca automática às 19h para 8 paradas até 22h30. Se o 4G estiver fraco, alterne para ⚡ Linha Rápida!'
+  },
+  {
+    selector: '.hero-card',
+    title: '⏱️ Espera de ~10 min, Faixa de ETA e Validação',
+    body: 'O marcador fica estático com selo "P" quando o ônibus está esperando na parada (~10 min) e desliza suave nas curvas quando em movimento. Use 👍 Ainda está lá / 💨 Já saiu para manter tudo exato — e consulte o 📊 Padrão histórico quando ninguém relatou ainda.'
+  },
+  {
+    selector: '#actionDock',
+    title: '👆 Colabore em 1 Toque (Substitui o "onde?")',
+    body: 'Toque em ❓ Onde? para avisar que espera na parada, 👀 Vi o Circular! para marcar onde o ônibus está (incluindo lotação e rampa PCD) ou 📡 Estou nele para compartilhar GPS anônimo com economia automática de bateria.'
+  },
+  {
+    selector: '#btnAccount',
+    title: '🎓 Login Opcional, Score e Troca de Pontos',
+    body: 'Você não precisa criar conta para usar, mas quem faz login grátis (+20 pts de boas-vindas!) acompanha seu Score e troca os pontos acumulados por selos no ranking e vouchers verificáveis do piloto UFRPE (café, cópias, kit e 10h ACC).'
+  },
+  {
+    selector: '#btnA11y',
+    title: '♿ Acessibilidade Completa (WCAG AAA + Libras)',
+    body: 'Aqui no topo você ativa Alto Contraste, paleta para daltonismo, Leitura Facilitada, Botões Grandes, leitura em voz alta (Alt+O) e o tradutor oficial em Libras (VLibras Gov.br). Pronto para começar!'
+  }
+];
+
+function positionTourSpotlight(selector) {
+  if (!selector) {
+    els.tourSpotlight.classList.add('hidden');
+    els.tourOverlay.classList.remove('has-spotlight');
+    return;
+  }
+  const target = document.querySelector(selector);
+  if (!target) {
+    els.tourSpotlight.classList.add('hidden');
+    els.tourOverlay.classList.remove('has-spotlight');
+    return;
+  }
+  target.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+  const rect = target.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) {
+    els.tourSpotlight.classList.add('hidden');
+    els.tourOverlay.classList.remove('has-spotlight');
+    return;
+  }
+  const pad = 6;
+  const top = Math.max(4, rect.top - pad);
+  const left = Math.max(4, rect.left - pad);
+  const width = Math.min(window.innerWidth - left - 4, rect.width + pad * 2);
+  const height = Math.min(window.innerHeight - top - 4, rect.height + pad * 2);
+  els.tourSpotlight.style.top = `${Math.round(top)}px`;
+  els.tourSpotlight.style.left = `${Math.round(left)}px`;
+  els.tourSpotlight.style.width = `${Math.round(width)}px`;
+  els.tourSpotlight.style.height = `${Math.round(height)}px`;
+  els.tourSpotlight.classList.remove('hidden');
+  els.tourOverlay.classList.add('has-spotlight');
+}
+
+function renderTourStep() {
+  const step = TOUR_STEPS[tourStepIdx];
+  if (!step) return;
+  els.tourStepPill.textContent = `🧭 Passo ${tourStepIdx + 1} de ${TOUR_STEPS.length}`;
+  els.tourTitle.textContent = step.title;
+  els.tourBody.textContent = step.body;
+  els.tourDots.innerHTML = TOUR_STEPS.map((_, i) => `<span class="tour-dot ${i === tourStepIdx ? 'active' : ''}"></span>`).join('');
+  els.btnTourPrev.style.visibility = tourStepIdx === 0 ? 'hidden' : 'visible';
+  els.btnTourNext.textContent = tourStepIdx === TOUR_STEPS.length - 1 ? 'Começar a usar! ✓' : 'Próximo →';
+  positionTourSpotlight(step.selector);
+  announceSR(`${step.title}. ${step.body}`, 'polite');
+}
+
+function startTour(startAt = 0) {
+  tourStepIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, startAt));
+  tourActive = true;
+  els.tourOverlay.classList.remove('hidden');
+  renderTourStep();
+  tourTrap.activate();
+}
+
+function closeTour(markDone = true) {
+  if (!tourActive && els.tourOverlay.classList.contains('hidden')) return;
+  tourActive = false;
+  if (markDone) saveTourDone(true);
+  els.tourOverlay.classList.add('hidden');
+  els.tourOverlay.classList.remove('has-spotlight');
+  els.tourSpotlight.classList.add('hidden');
+  tourTrap.deactivate();
 }
 
 function renderAll() {
@@ -1159,8 +1863,10 @@ function switchView(mode) {
   }
 }
 
-// Voluntary GPS Beacon ("Estou no Circular")
+// Voluntary GPS Beacon ("Estou no Circular") with Adaptive Battery Saver + Post-Trip 1-Tap Feedback
 function stopBeacon(silent = false) {
+  const hadTrip = beaconStartedAt > 0;
+  beaconStartedAt = 0;
   if (beaconWatchId != null && navigator.geolocation) {
     navigator.geolocation.clearWatch(beaconWatchId);
     beaconWatchId = null;
@@ -1169,7 +1875,26 @@ function stopBeacon(silent = false) {
   els.btnOnBoard.classList.remove('is-active');
   els.btnOnBoard.setAttribute('aria-pressed', 'false');
   sync.post('/api/beacon/stop', {});
-  if (!silent) toast('Transmissão GPS encerrada. Obrigado por ajudar a Rural!');
+  if (!silent) {
+    toast('Transmissão GPS encerrada. Obrigado por ajudar a Rural!');
+    if (hadTrip) {
+      openPostTripPrompt('Obrigado pela carona no GPS! Como estava o Circular?');
+    }
+  }
+}
+
+function initBatteryMonitor() {
+  if (!navigator.getBattery) return;
+  navigator.getBattery().then(batt => {
+    const refresh = () => {
+      batteryLevelPct = Math.round(batt.level * 100);
+      batteryLow = !batt.charging && batt.level <= 0.2;
+      updateBeaconPowerUI();
+    };
+    refresh();
+    batt.addEventListener('levelchange', refresh);
+    batt.addEventListener('chargingchange', refresh);
+  }).catch(() => {});
 }
 
 function startBeacon() {
@@ -1182,23 +1907,30 @@ function startBeacon() {
     return;
   }
 
+  beaconStartedAt = Date.now();
   els.beaconPanel.classList.remove('hidden');
   els.btnOnBoard.classList.add('is-active');
   els.btnOnBoard.setAttribute('aria-pressed', 'true');
   els.beaconMessage.textContent = 'Obtendo permissão de GPS para validar sua posição na rota do Circular…';
+  updateBeaconPowerUI();
 
+  const useEco = beaconManualEco || batteryLow;
   beaconWatchId = navigator.geolocation.watchPosition(
     async pos => {
       const now = Date.now();
-      if (now - lastBeaconSentAt < 6000) return;
+      const { latitude, longitude, accuracy } = pos.coords;
+      lastUserCoords = { lat: latitude, lng: longitude };
+      const minIntervalMs = getBeaconIntervalMs();
+      if (now - lastBeaconSentAt < minIntervalMs) return;
       lastBeaconSentAt = now;
 
-      const { latitude, longitude, accuracy } = pos.coords;
       const res = await sync.post('/api/beacon', { lat: latitude, lng: longitude, accuracy });
       els.beaconMessage.textContent = res.message || 'Atualizando localização…';
+      updateBeaconPowerUI();
       if (res.xpEarned) renderProfile();
       if (res.status === 'paused' || res.status === 'off_route') {
         toast(res.message);
+        openPostTripPrompt('Você desceu do Circular? Avalie em 1 toque:');
       }
     },
     err => {
@@ -1209,7 +1941,7 @@ function startBeacon() {
       toast(msg, 'assertive');
       stopBeacon(true);
     },
-    { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    { enableHighAccuracy: !useEco, maximumAge: useEco ? 15000 : 5000, timeout: 15000 }
   );
 }
 
@@ -1222,6 +1954,7 @@ function locateNearestStop() {
   navigator.geolocation.getCurrentPosition(
     pos => {
       const { latitude, longitude } = pos.coords;
+      lastUserCoords = { lat: latitude, lng: longitude };
       const proj = projectToRoute(prepared, latitude, longitude);
       setMyStop(proj.nearestStop.id);
       if (map) {
@@ -1322,6 +2055,32 @@ function closeA11yModal() {
   a11yTrap.deactivate();
 }
 
+function syncServerUrlUI() {
+  const saved = loadServerUrl();
+  if (els.serverUrlInput) els.serverUrlInput.value = saved;
+  if (els.serverUrlStatus) {
+    els.serverUrlStatus.textContent = saved
+      ? `Conectado a: ${saved}`
+      : isAndroidBundledOrigin()
+        ? 'Modo offline local no APK (cole a URL do servidor para sincronizar ao vivo)'
+        : 'Usando o mesmo servidor do site atual';
+  }
+}
+
+function openMenuModal() {
+  syncServerUrlUI();
+  els.menuModal.classList.remove('hidden');
+  els.btnMenu.setAttribute('aria-expanded', 'true');
+  menuTrap.activate();
+}
+
+function closeMenuModal() {
+  if (els.menuModal.classList.contains('hidden')) return;
+  els.menuModal.classList.add('hidden');
+  els.btnMenu.setAttribute('aria-expanded', 'false');
+  menuTrap.deactivate();
+}
+
 function activateTab(target) {
   document.querySelectorAll('.tab-btn').forEach(b => {
     const on = b.dataset.tab === target;
@@ -1401,6 +2160,170 @@ function bindEvents() {
   els.btnCloseA11y.addEventListener('click', closeA11yModal);
   els.a11yModal.addEventListener('click', ev => {
     if (ev.target === els.a11yModal) closeA11yModal();
+  });
+
+  // Student Account Portal & Rewards Events
+  els.btnAccount.addEventListener('click', () => openAccountModal(currentAccount ? 'score' : 'auth'));
+  els.btnCloseAccount.addEventListener('click', closeAccountModal);
+  els.accountModal.addEventListener('click', ev => {
+    if (ev.target === els.accountModal) closeAccountModal();
+  });
+  els.btnOlheirosAccount?.addEventListener('click', () => openAccountModal(currentAccount ? 'score' : 'auth'));
+  els.btnOlheirosRewards?.addEventListener('click', () => openAccountModal('rewards'));
+  els.btnPortalGoRewards?.addEventListener('click', () => switchPortalTab('rewards'));
+  els.btnPortalReplayTour?.addEventListener('click', () => {
+    closeAccountModal();
+    startTour(0);
+  });
+
+  document.querySelectorAll('.portal-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchPortalTab(btn.dataset.portalTab));
+  });
+  bindTablistArrows('.portal-tabs .portal-tab', btn => switchPortalTab(btn.dataset.portalTab));
+
+  els.authModeRegisterBtn.addEventListener('click', () => setAuthFormMode('register'));
+  els.authModeLoginBtn.addEventListener('click', () => setAuthFormMode('login'));
+
+  els.regEmail.addEventListener('input', () => {
+    const email = els.regEmail.value.trim();
+    const derived = deriveInstitutionalName(email);
+    if (derived) {
+      els.regNick.value = derived;
+      if (els.regNickHint) {
+        els.regNickHint.textContent = `🎓 Nome pareado automaticamente com sua conta @ufrpe.br: "${derived}".`;
+      }
+    } else if (els.regNickHint) {
+      els.regNickHint.textContent = 'Use seu nome real. Nomes esdrúxulos ou de baixo calão são bloqueados.';
+    }
+  });
+
+  els.registerForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    els.authErrorBox.classList.add('hidden');
+    const email = els.regEmail.value.trim();
+    const rawNick = els.regNick.value.trim() || deriveInstitutionalName(email);
+    const check = validateDisplayName(rawNick, { email });
+    if (!check.ok) {
+      if (check.suggestedName) els.regNick.value = check.suggestedName;
+      showAuthError(check.error);
+      return;
+    }
+    const res = await sync.post('/api/auth/register', {
+      nickname: check.value,
+      email,
+      course: els.regCourse.value.trim(),
+      password: els.regPassword.value
+    });
+    if (res.ok && res.token) {
+      saveAuthToken(res.token);
+      setAccountState(res.account);
+      els.regPassword.value = '';
+      renderProfile();
+      switchPortalTab('score');
+      toast(`🎓 Bem-vindo(a), ${res.account.nickname}! Você ganhou +${res.welcomeBonus || 20} pts de boas-vindas!`);
+    } else {
+      if (res.suggestedName) els.regNick.value = res.suggestedName;
+      showAuthError(res.error || 'Não foi possível criar sua conta.');
+    }
+  });
+
+  els.loginForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    els.authErrorBox.classList.add('hidden');
+    const res = await sync.post('/api/auth/login', {
+      email: els.loginEmail.value.trim(),
+      password: els.loginPassword.value
+    });
+    if (res.ok && res.token) {
+      saveAuthToken(res.token);
+      setAccountState(res.account);
+      els.loginPassword.value = '';
+      renderProfile();
+      switchPortalTab('score');
+      toast(`👋 Olá de volta, ${res.account.nickname}! Saldo: ${res.account.pointsBalance} pts.`);
+    } else {
+      showAuthError(res.error || 'E-mail ou senha inválidos.');
+    }
+  });
+
+  els.btnLogout.addEventListener('click', async () => {
+    await sync.post('/api/auth/logout', {});
+    saveAuthToken('');
+    setAccountState(null);
+    switchPortalTab('auth');
+    toast('Você saiu da conta. Pode continuar usando o mapa normalmente!');
+  });
+
+  els.adminUnlockForm?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const key = els.adminKeyInput.value.trim();
+    if (!key) return;
+    const res = await sync.post('/api/admin/login', { adminKey: key });
+    if (res.ok && res.account) {
+      if (res.token) saveAuthToken(res.token);
+      els.adminKeyInput.value = '';
+      setAccountState(res.account);
+      renderProfile();
+      toast('🛡️ Modo Administrador ativado! Botão "🛡️ Editar paradas" liberado no mapa.');
+    } else {
+      toast(res.error || 'Chave de administrador inválida.', 'assertive');
+    }
+  });
+
+  // Quick Menu Modal (☰) & Shift Chip
+  els.btnMenu.addEventListener('click', openMenuModal);
+  els.btnCloseMenu.addEventListener('click', closeMenuModal);
+  els.menuModal.addEventListener('click', ev => {
+    if (ev.target === els.menuModal) closeMenuModal();
+  });
+  els.btnShiftChip?.addEventListener('click', openMenuModal);
+
+  els.serverUrlForm?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const raw = els.serverUrlInput.value.trim();
+    const saved = saveServerUrl(raw);
+    if (raw && !saved) {
+      toast('Informe uma URL válida começando com https:// ou http://', 'assertive');
+      return;
+    }
+    syncServerUrlUI();
+    await sync.reconnect();
+    toast(saved ? `Conectando ao servidor: ${saved}` : 'Restaurado para servidor padrão.');
+  });
+
+  els.btnClearServerUrl?.addEventListener('click', async () => {
+    saveServerUrl('');
+    syncServerUrlUI();
+    await sync.reconnect();
+    toast('Endereço de servidor restaurado para o padrão.');
+  });
+
+  // Guided Tour Events
+  els.btnTour.addEventListener('click', () => {
+    closeMenuModal();
+    startTour(0);
+  });
+  els.btnTourSkip.addEventListener('click', () => {
+    closeTour(true);
+    toast('Tour pulado. Você pode reabrir pelo menu ☰ → Rever Tour Guiado!');
+  });
+  els.btnTourPrev.addEventListener('click', () => {
+    if (tourStepIdx > 0) {
+      tourStepIdx -= 1;
+      renderTourStep();
+    }
+  });
+  els.btnTourNext.addEventListener('click', () => {
+    if (tourStepIdx < TOUR_STEPS.length - 1) {
+      tourStepIdx += 1;
+      renderTourStep();
+    } else {
+      closeTour(true);
+      toast('🎉 Tudo pronto! Bom trajeto pela UFRPE!');
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (tourActive) positionTourSpotlight(TOUR_STEPS[tourStepIdx]?.selector);
   });
 
   document.querySelectorAll('.scale-btn').forEach(btn => {
@@ -1486,6 +2409,7 @@ function bindEvents() {
     const next = !snapshot?.demoActive;
     const res = await sync.post('/api/demo', { enabled: next });
     if (res.ok) {
+      closeMenuModal();
       toast(next ? 'Simulação de teste iniciada na rota atual!' : 'Simulação encerrada.');
     }
   });
@@ -1495,7 +2419,7 @@ function bindEvents() {
     if (isEditingRoute) closeRouteEditor(true);
     switchView('line');
   });
-  bindTablistArrows('.map-toolbar .seg-btn', btn => switchView(btn.id === 'viewMapBtn' ? 'map' : 'line'));
+  bindTablistArrows('.map-float-seg .seg-btn', btn => switchView(btn.id === 'viewMapBtn' ? 'map' : 'line'));
 
   els.btnLocateMe.addEventListener('click', locateNearestStop);
   els.btnRecenter.addEventListener('click', () => {
@@ -1533,6 +2457,102 @@ function bindEvents() {
     }
   });
 
+  els.btnDismissLatest.addEventListener('click', async () => {
+    const sid = els.btnDismissLatest.dataset.sightingId;
+    if (!sid) return;
+    const res = await sync.post('/api/dismiss', { sightingId: sid });
+    if (res.ok) {
+      toast(`Valeu! Mapa atualizado: Circular já saiu (+${res.xpEarned || 6} XP).`);
+      renderProfile();
+    } else {
+      toast(res.error || 'Não foi possível atualizar.');
+    }
+  });
+
+  // Waze contextual proximity / stop prompt actions
+  els.btnCloseWazePrompt.addEventListener('click', () => {
+    const sid = els.wazePromptCard.dataset.sightingId;
+    if (sid) dismissedWazePrompts.add(sid);
+    els.wazePromptCard.classList.add('hidden');
+  });
+
+  els.btnWazeYes.addEventListener('click', async () => {
+    const sid = els.wazePromptCard.dataset.sightingId;
+    if (!sid) return;
+    const res = await sync.post('/api/confirm', { sightingId: sid });
+    if (res.ok) {
+      toast(`Confirmado! Precisão aumentada (+${res.xpEarned || 8} XP).`);
+      renderProfile();
+    } else {
+      toast(res.error || 'Não foi possível confirmar.');
+    }
+  });
+
+  els.btnWazeGone.addEventListener('click', async () => {
+    const sid = els.wazePromptCard.dataset.sightingId;
+    if (!sid) return;
+    const res = await sync.post('/api/dismiss', { sightingId: sid });
+    if (res.ok) {
+      toast(`Atualizado! Avisado que o Circular já saiu (+${res.xpEarned || 6} XP).`);
+      renderProfile();
+    } else {
+      toast(res.error || 'Não foi possível atualizar.');
+    }
+  });
+
+  // Google Maps 1-tap Post-Trip feedback card actions
+  els.postTripCard.querySelectorAll('.pt-crowd-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = postTripCrowd === btn.dataset.ptCrowd ? '' : btn.dataset.ptCrowd;
+      postTripCrowd = next;
+      els.postTripCard.querySelectorAll('.pt-crowd-chip').forEach(b => {
+        const on = b.dataset.ptCrowd === next;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      els.btnSendPostTrip.disabled = !postTripCrowd && !postTripRamp;
+    });
+  });
+
+  els.postTripCard.querySelectorAll('.pt-ramp-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = postTripRamp === btn.dataset.ptRamp ? '' : btn.dataset.ptRamp;
+      postTripRamp = next;
+      els.postTripCard.querySelectorAll('.pt-ramp-chip').forEach(b => {
+        const on = b.dataset.ptRamp === next;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      els.btnSendPostTrip.disabled = !postTripCrowd && !postTripRamp;
+    });
+  });
+
+  els.btnSendPostTrip.addEventListener('click', async () => {
+    if (!postTripCrowd && !postTripRamp) return;
+    const res = await sync.post('/api/feedback', {
+      crowding: postTripCrowd || null,
+      accessibility: postTripRamp || null
+    });
+    if (res.ok) {
+      closePostTripPrompt();
+      toast(`Obrigado! Histórico e status atualizados (+${res.xpEarned || 10} XP).`);
+      renderProfile();
+    } else {
+      toast(res.error || 'Não foi possível enviar o feedback.');
+    }
+  });
+
+  els.btnSkipPostTrip.addEventListener('click', closePostTripPrompt);
+  els.btnClosePostTrip.addEventListener('click', closePostTripPrompt);
+
+  els.btnBeaconEco.addEventListener('click', () => {
+    beaconManualEco = !beaconManualEco;
+    updateBeaconPowerUI();
+    toast(beaconManualEco
+      ? 'Modo Economia de Bateria ativado no GPS (envio a cada 25s).'
+      : 'GPS adaptativo padrão restaurado.');
+  });
+
   els.btnAlertNormalized.addEventListener('click', async () => {
     const res = await sync.post('/api/alert', { kind: 'normalizou', stopId: myStopId });
     if (res.ok) toast('Aviso atualizado: Circular voltou a rodar!');
@@ -1545,10 +2565,20 @@ function bindEvents() {
 
   els.nickForm.addEventListener('submit', ev => {
     ev.preventDefault();
+    if (currentAccount) {
+      toast('Seu nome está pareado à sua conta cadastrada.');
+      return;
+    }
+    const raw = els.nickInput.value.trim();
+    const check = validateDisplayName(raw);
+    if (!check.ok) {
+      toast(check.error, 'assertive');
+      return;
+    }
     const p = loadProfile();
-    p.nickname = els.nickInput.value.trim().slice(0, 24) || 'Estudante Rural';
+    p.nickname = check.value;
     saveProfile(p);
-    toast(`Apelido salvo: ${p.nickname}`);
+    toast(`Nome salvo: ${p.nickname}`);
     renderProfile();
   });
 
@@ -1640,8 +2670,8 @@ function bindEvents() {
   });
 }
 
-// Register PWA Service Worker
-if ('serviceWorker' in navigator) {
+// Register PWA Service Worker (skip inside Android bundled APK assets origin)
+if ('serviceWorker' in navigator && !isAndroidBundledOrigin()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
@@ -1651,11 +2681,27 @@ if ('serviceWorker' in navigator) {
 applyTheme(loadTheme());
 applyA11yPrefs(getA11yPrefs());
 syncA11yControlsUI();
+initBatteryMonitor();
 populateSelectors();
 initMap();
 bindEvents();
+renderAccountHeader();
 renderProfile();
 sync.connect();
+refreshAccountState();
+
+// Automatically launch the guided tour once on first installation/visit (right after brand splash clears)
+if (!loadTourDone()) {
+  setTimeout(() => {
+    const anyModalOpen =
+      !els.reportModal.classList.contains('hidden') ||
+      !els.a11yModal.classList.contains('hidden') ||
+      !els.accountModal.classList.contains('hidden');
+    if (!anyModalOpen && !loadTourDone()) {
+      startTour(0);
+    }
+  }, 1500);
+}
 
 setInterval(() => {
   if (snapshot) {

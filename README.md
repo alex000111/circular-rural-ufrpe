@@ -1,115 +1,81 @@
 # 🚌 Onde? — Circular UFRPE (Campus Dois Irmãos)
 
-![Onde? — Circular UFRPE](public/img/onde-hero-ufrpe.jpg)
-
-Aplicação web instalável (**PWA**) de rastreamento colaborativo (*crowdsourcing* sem hardware embarcado) para o ônibus **Circular da UFRPE — Campus Dois Irmãos (Recife/PE)** — batizada de **"Onde?"** em referência à pergunta mais enviada pelos estudantes nos grupos de WhatsApp da Rural.
-
-Construída com metodologia baseada em evidências (**REA — Reverse Engineer Anything** sobre referências reais de campi + boas práticas open-source do `TMAn1An/bustracker`) para substituir o *"onde?"* manual no grupo do WhatsApp por um mapa vivo alimentado pelos próprios estudantes.
+Aplicação web instalável (**PWA**) e aplicativo **Android nativo (`.apk`)** de rastreamento colaborativo (*crowdsourcing* sem hardware embarcado) para o ônibus **Circular da UFRPE — Campus Dois Irmãos (Recife/PE)**, com identidade oficial da **UFRPE** (**Azul `#1b2d4f`**, **Amarelo Ouro `#f9b233`** e **Vermelho `#b61823`**).
 
 ---
 
 ## ✨ Funcionalidades principais
 
-- **Traçado 100% interno do Campus Dois Irmãos (Leaflet + OpenStreetMap + grafo viário offline da UFRPE):**
-  - **☀️ Rota Diurna (`07:00–19:00` · 10 paradas · ~4,66 km):** inclui **1. Departamento de Zootecnia** até **10. Prefeitura do Campus**, passando reto pela Praça do CEGOE, alinhado à Rua Manuel de Medeiros no trecho Biblioteca Central → Agricultora → Veterinária, fazendo o contorno completo atrás do Departamento de Pesca e retornando pela Rua Esperança → Transrural → oeste do DLCH → estacionamento P → CENAPESQ → CEGOE → Zootecnia.
-  - **🌙 Rota Noturna (`19:00–22:30` · 8 paradas · ~3,20 km):** alternância automática às **19:00** (horário de Recife), removendo Zootecnia e Pesca (exibidos com marcador `🔒` fechado) e mantendo **Prefeitura do Campus**.
-- **Espera real de ~10 minutos nas paradas & animação delimitada:**
-  - Relatos **"🅿️ Parado no ponto (~10 min)"** ancoram o ônibus estaticamente na parada (com selo **`P`** e **sem pulso**), evitando falsa sensação de movimento.
-  - O pulso suave e contido só aparece quando o Circular está **em deslocamento**.
-  - O GPS voluntário tolera até **12 min parado em uma parada** antes de pausar a transmissão (e `5 min` fora de parada).
-- **Editor interativo de paradas (`✏️ Editar paradas`):** permite ajustar nomes, posições, ordem e paradas exclusivas do turno diurno direto no mapa, recalculando o trajeto pelo grafo interno do campus.
-- **Modo Linha Rápida (4G fraco):** visão esquemática ultraleve para quando o sinal oscila no campus.
-- **Radar `"Onde?"`:** quem está esperando sinaliza sua parada e todo o campus vê quantos colegas aguardam em cada ponto.
-- **Avistamento em 1 toque (`"Vi o Circular!"`) + Confirmação (`"+1 Também vi"`):** eleva a confiança da estimativa conforme mais estudantes confirmam.
-- **Modo `"Estou no Circular"` (Beacon GPS voluntário):** validação anti-spoofing (precisão GPS, distância máxima da rota, velocidade real, detecção de espera em parada e consenso entre colaboradores).
-- **Avisos operacionais e ponte para WhatsApp:** alertas rápidos (*Quebrou*, *Via bloqueada*, *Sem circular*, *Voltou a rodar*) e compartilhamento formatado para o grupo da Rural.
-- **Olheiros da Rural (Gamificação sem senha):** apelido local, XP, níveis e ranking semanal.
-- **♿ Acessibilidade completa (WCAG 2.1 AA/AAA + eMAG):**
-  - Painel **♿ Acessibilidade** (`Alt+A`): tamanho da fonte (`100%`–`150%`), Alto Contraste AAA (claro/escuro), paleta para daltonismo (Okabe-Ito + símbolos `● ▲ ■`), Leitura Facilitada (*Atkinson Hyperlegible*), Botões Grandes, Reduzir Animações e **VLibras (Gov.br)** sob demanda.
-  - **Voz (`pt-BR`):** botão **🔊 Ouvir status** (`Alt+O`) e anúncio automático quando o Circular estiver chegando.
-  - **Acessibilidade física do ônibus:** relato em 1 toque da **rampa/elevador PCD** (`♿ Rampa OK` / `⚠️ Rampa indisponível`).
-  - **Teclado e leitores de tela:** *skip links*, foco preso em modais, atalhos (`Alt+A`, `Alt+O`, `Alt+1`, `Alt+2`, `Esc`) e regiões `aria-live`.
-- **Modo Simulação (`▶ Simular`):** demonstra o ônibus alternando entre paradas com espera e deslocamento pelo campus.
+- **Interface minimalista mobile-first (Android / iOS):** cabeçalho fino de 1 linha (`56 px`), controles flutuantes sobre o mapa, menu compacto `☰`, barra fixa no polegar para as 3 ações principais (`Onde?`, `Vi o Circular!`, `Estou nele`) e zero estouro lateral.
+- **Traçado 100% interno do Campus Dois Irmãos (grafo viário offline da UFRPE):**
+  - **☀️ Rota Diurna (`07:00–19:00` · 10 paradas · ~4,7 km):** Zootecnia → CEGOE → reta da Praça do CEGOE → Física e Matemática → Reitoria → Biblioteca Central → Agricultora → Veterinária → Biblioteca Setorial → contorno completo atrás da Pesca → CEAGRI II → Prefeitura do Campus → Rua Esperança → Transrural → oeste do DLCH → estacionamento P → CENAPESQ → CEGOE → Zootecnia.
+  - **🌙 Rota Noturna (`19:00–22:30` · 8 paradas · ~3,2 km):** alternância automática às **19:00** (horário de Recife), removendo Zootecnia e Pesca (`🔒` fechados) e mantendo **Prefeitura do Campus**.
+- **Espera real de ~10 min + Engenharia inspirada em Uber, Waze e Google Maps (*clean-room*):**
+  - **Uber:** **Filtro de Kalman 1D** no GPS, **deslize suave na curva** quando em movimento (mantendo o ícone **100% estático com selo `P`** nas esperas de ~10 min) e **faixa de ETA realista (`X–Y min`)**.
+  - **Waze:** validação bilateral (**`👍 Está lá`** / **`💨 Já saiu`**) com decaimento por meia-vida, ***Trust Score* silencioso** anti-trollagem e **card contextual por proximidade (`≤ 120 m`)**.
+  - **Google Maps:** **padrão histórico por faixa de 30 min** (transparente no *cold start*), **feedback pós-viagem em 1 toque** (lotação + rampa PCD) e **GPS adaptativo com economia de bateria** (`6 s` em movimento → `20 s` parado na parada → `25 s` em bateria baixa).
+- **🧭 Modo Tour Guiado (6 passos com *spotlight*):** abre automaticamente na primeira abertura e pode ser revisto no menu `☰`.
+- **🎓 Portal do Estudante (Login opcional, Score & Via de Mão Dupla):**
+  - Login 100% opcional (`scrypt` + *salt*), **pareamento automático de nome com e-mail `@ufrpe.br`** e **filtro rigoroso anti-baixo-calão / anti-nomes esdrúxulos** (no navegador e no servidor).
+  - Painel **⭐ Meu Score** (saldo gastável separado do XP vitalício) e loja **🎁 Trocar Pontos** com selos ativos na hora e **vouchers verificáveis (`ONDE-UFRPE-XXXX-XXXX`)** para parceiros/extensão na UFRPE.
+- **🛡️ Editor de Paradas restrito a Administradores:** oculto para alunos e protegido no servidor com `403 Forbidden`. A chave local é gerada automaticamente em `data/admin.key` (fora do Git); em produção, configure `ONDE_ADMIN_KEY` e/ou `ONDE_ADMIN_EMAILS`.
+- **♿ Acessibilidade completa (WCAG 2.1 AA/AAA + eMAG):** tamanho do texto (`100%`–`150%`), Alto Contraste AAA, paleta Daltonismo (Okabe-Ito + `● ▲ ■`), Leitura Facilitada (*Atkinson Hyperlegible*), Botões Grandes, Reduzir Animações, leitura em voz alta (`Alt+O`), **VLibras (Gov.br)** e aviso de **rampa/elevador PCD**.
 
 ---
 
-## 📁 Estrutura do código-fonte
+## 📁 Estrutura do projeto
 
 ```text
 circular-ufrpe/
-├── package.json                       # Scripts npm (zero dependências externas)
-├── server.mjs                         # Servidor HTTP + API REST + SSE (/api/stream) + persistência JSON
-├── netlify.toml                       # Configuração pronta para deploy na Netlify
-├── netlify/
-│   └── functions/
-│       └── api.mjs                    # Backend serverless alternativo (Netlify Functions + Blobs)
-├── public/
-│   ├── index.html                     # Estrutura HTML5 semântica, acessível e modais do PWA
-│   ├── manifest.webmanifest           # Manifesto PWA (instalável no celular)
-│   ├── sw.js                          # Service Worker (cache offline e fallback)
-│   ├── icons/
-│   │   └── icon.svg                   # Ícone vetorial do app
-│   ├── css/
-│   │   └── app.css                    # Estilos completos, temas claro/escuro, alto contraste e daltonismo
-│   ├── js/
-│   │   ├── app.js                     # Controlador principal da UI, mapa Leaflet e editor de paradas
-│   │   ├── sync.js                    # Cliente SSE/polling + fallback offline (localStorage/BroadcastChannel)
-│   │   └── a11y.js                    # Preferências de acessibilidade, síntese de voz (TTS) e VLibras
-│   └── shared/                        # Módulos isomórficos (usados no backend e no navegador)
-│       ├── ufrpe-route.js             # Paradas oficiais (10 diurnas / 8 noturnas), polylines e horários
-│       ├── ufrpe-campus-roads.js      # Grafo viário interno da UFRPE (469 nós, sentidos únicos e contornos)
-│       ├── internal-router.js         # Roteador Dijkstra offline sobre o grafo interno da UFRPE
-│       └── geo-engine.js              # Projeção em rota, anti-spoofing GPS, espera de 10 min e ETAs
-└── tests/
-    └── geo-and-api.test.mjs           # Suíte de testes unitários e end-to-end da API (node:test)
+├── package.json                       # Scripts npm (zero dependências externas no servidor Node)
+├── server.mjs                         # Servidor HTTP + API REST + SSE (/api/stream) + Auth/Admin
+├── netlify.toml                       # Deploy serverless na Netlify
+├── netlify/functions/api.mjs          # Adaptador Netlify Functions + Blobs
+├── .github/workflows/android-apk.yml  # Build automático do .apk no GitHub Actions a cada push
+├── android/                           # Projeto Android nativo (Gradle + Kotlin + WebViewAssetLoader)
+│   └── app/src/main/kotlin/br/ufrpe/onde/circular/MainActivity.kt
+├── public/                            # Frontend PWA completo (sincronizado automaticamente no APK)
+│   ├── index.html, manifest.webmanifest, sw.js
+│   ├── css/app.css
+│   ├── js/{app.js, sync.js, a11y.js}
+│   └── shared/{ufrpe-route.js, ufrpe-campus-roads.js, internal-router.js, geo-engine.js}
+└── tests/geo-and-api.test.mjs         # Suíte automatizada (9 testes unitários e end-to-end)
 ```
 
 ---
 
-## 🚀 Como rodar localmente
+## 🚀 Rodar localmente (Web + Testes)
 
-Requer apenas **Node.js 20+** (nenhum `npm install` necessário para rodar localmente!):
+Requer **Node.js 20+** (nenhum `npm install` necessário):
 
 ```bash
 npm start
+# Abra http://localhost:3456
 ```
 
-Abra no navegador: **http://localhost:3456**
-
-### Rodar os testes automatizados
+Rodar testes automatizados:
 
 ```bash
 npm test
 ```
 
-### Testar no celular com a equipe (Wi-Fi ou link HTTPS temporário)
-1. Rode `npm start`.
-2. Na mesma rede Wi-Fi, acesse `http://<SEU-IP-LOCAL>:3456`.
-3. Para enviar um link **HTTPS** temporário no WhatsApp (necessário para testar o GPS real do celular):
-   ```bash
-   npx cloudflared tunnel --url http://localhost:3456
-   ```
+### Acesso Administrador (editar paradas)
+- **Local:** copie a chave gerada em `data/admin.key` → abra **👤 Entrar → `🔐 Acesso Administrativo (equipe Onde?)`** → cole a chave e clique em **Entrar Admin**.
+- **Produção:** defina `ONDE_ADMIN_EMAILS="email1@ufrpe.br,email2@ufrpe.br"` e/ou `ONDE_ADMIN_KEY="sua-chave-secreta"`.
 
 ---
 
-## 🤝 Compartilhando com a equipe via Git / GitHub
+## 📱 Gerar o aplicativo Android (`.apk`)
 
-Dentro da pasta `circular-ufrpe/`:
-
+### 1. Compilar localmente (JDK 21 + Android SDK 35)
 ```bash
-git init
-git add .
-git commit -m "feat: Circular Rural UFRPE MVP acessível com rota interna e turno diurno/noturno"
-git branch -M main
-git remote add origin https://github.com/<SUA-ORG-OU-USUARIO>/circular-rural-ufrpe.git
-git push -u origin main
+cd android
+./gradlew assembleDebug    # Windows: .\gradlew.bat assembleDebug
 ```
+O Gradle sincroniza automaticamente toda a pasta `public/` para dentro do APK e gera `android/app/build/outputs/apk/debug/app-debug.apk`.
 
----
+### 2. Compilar automaticamente na nuvem (GitHub Actions)
+A cada push na branch `main`, o workflow `.github/workflows/android-apk.yml` roda os testes e disponibiliza o artefato **`onde-circular-ufrpe-apk`** na aba **Actions** do GitHub para download direto.
 
-## ☁️ Deploy gratuito para teste piloto
-
-1. **Render / Railway / Fly.io (com SSE em tempo real):**
-   - Conecte o repositório Git e configure o Start Command como `node server.mjs` (o servidor lê automaticamente `process.env.PORT`).
-2. **Netlify (Serverless + Netlify Blobs):**
-   - Já inclui `netlify.toml` e `netlify/functions/api.mjs`. Instale `@netlify/blobs` (`npm install @netlify/blobs`) e faça deploy pelo painel ou CLI da Netlify.
+### 3. Conectar o APK ao servidor ao vivo do campus
+No aplicativo instalado no Android, abra **`☰ → 🌐 Servidor ao vivo (para app Android / rede)`** e informe a URL HTTPS do seu servidor hospedado (Render/Netlify) ou o IP local na mesma rede Wi-Fi (ex.: `http://192.168.0.10:3456`).

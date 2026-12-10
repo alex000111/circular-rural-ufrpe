@@ -9,9 +9,14 @@ import {
 import {
   LIMITS,
   XP_RULES,
+  REWARDS_CATALOG,
+  levelForXp,
+  validateDisplayName,
+  deriveInstitutionalName,
   prepareLoopRoute,
   pointAtDistance,
   recifeClock,
+  getHistoricalSlotKey,
   partitionStopsByShift,
   validateBeaconFix,
   computeBusSnapshot
@@ -20,6 +25,9 @@ import { routeInternalCampusLoop } from '../shared/internal-router.js';
 
 const STORAGE_KEYS = {
   PROFILE: 'circular_ufrpe:profile',
+  AUTH_TOKEN: 'circular_ufrpe:auth_token',
+  TOUR_DONE: 'circular_ufrpe:tour_done',
+  SERVER_URL: 'circular_ufrpe:server_url',
   LOCAL_STATE: 'circular_ufrpe:local_state',
   LOCAL_ROUTE: 'circular_ufrpe:local_route',
   MY_STOP: 'circular_ufrpe:my_stop',
@@ -103,6 +111,57 @@ export function saveTheme(theme) {
   localStorage.setItem(STORAGE_KEYS.THEME, theme);
 }
 
+export function loadAuthToken() {
+  try { return localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN) || ''; } catch { return ''; }
+}
+
+export function saveAuthToken(token) {
+  try {
+    if (token) localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
+    else localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+  } catch { /* ignore */ }
+}
+
+export function loadTourDone() {
+  try { return localStorage.getItem(STORAGE_KEYS.TOUR_DONE) === 'v1'; } catch { return false; }
+}
+
+export function saveTourDone(done = true) {
+  try {
+    if (done) localStorage.setItem(STORAGE_KEYS.TOUR_DONE, 'v1');
+    else localStorage.removeItem(STORAGE_KEYS.TOUR_DONE);
+  } catch { /* ignore */ }
+}
+
+export function isAndroidBundledOrigin() {
+  return typeof location !== 'undefined' && location.hostname === 'appassets.androidplatform.net';
+}
+
+export function normalizeServerUrl(raw) {
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\/[^/\s]+/i.test(s)) return '';
+  return s;
+}
+
+export function loadServerUrl() {
+  try {
+    const saved = normalizeServerUrl(localStorage.getItem(STORAGE_KEYS.SERVER_URL) || '');
+    if (saved) return saved;
+  } catch { /* ignore */ }
+  const injected = normalizeServerUrl(typeof window !== 'undefined' ? window.ONDE_CONFIG?.apiBaseUrl : '');
+  return injected || '';
+}
+
+export function saveServerUrl(raw) {
+  const norm = normalizeServerUrl(raw);
+  try {
+    if (norm) localStorage.setItem(STORAGE_KEYS.SERVER_URL, norm);
+    else localStorage.removeItem(STORAGE_KEYS.SERVER_URL);
+  } catch { /* ignore */ }
+  return norm;
+}
+
 export const DEFAULT_A11Y = {
   fontScale: 100,        // 100 | 115 | 130 | 150
   highContrast: false,
@@ -136,9 +195,10 @@ export function saveA11y(prefs) {
 }
 
 export class CircularSyncClient {
-  constructor({ onSnapshot, onConnectionChange }) {
+  constructor({ onSnapshot, onConnectionChange, onAccount }) {
     this.onSnapshot = onSnapshot;
     this.onConnectionChange = onConnectionChange;
+    this.onAccount = onAccount;
     this.mode = 'connecting'; // 'live' | 'poll' | 'local'
     this.eventSource = null;
     this.pollTimer = null;
@@ -163,9 +223,37 @@ export class CircularSyncClient {
     this.onConnectionChange?.(mode);
   }
 
+  apiUrl(endpoint) {
+    const base = loadServerUrl();
+    return base ? `${base}${endpoint}` : endpoint;
+  }
+
+  disconnect() {
+    if (this.eventSource) {
+      try { this.eventSource.close(); } catch { /* ignore */ }
+      this.eventSource = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async reconnect() {
+    this.disconnect();
+    this.setMode('connecting');
+    await this.connect();
+  }
+
   async connect() {
+    const base = loadServerUrl();
+    if (isAndroidBundledOrigin() && !base) {
+      this.setMode('local');
+      this.emitLocalSnapshot();
+      return;
+    }
     try {
-      const resp = await fetch('/api/state', { cache: 'no-store' });
+      const resp = await fetch(this.apiUrl('/api/state'), { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const snapshot = await resp.json();
       this.onSnapshot?.(snapshot);
@@ -179,7 +267,7 @@ export class CircularSyncClient {
   startRealtimeOrPolling() {
     if (typeof EventSource !== 'undefined') {
       try {
-        const es = new EventSource('/api/stream');
+        const es = new EventSource(this.apiUrl('/api/stream'));
         let gotSse = false;
         es.addEventListener('state', ev => {
           gotSse = true;
@@ -219,7 +307,7 @@ export class CircularSyncClient {
     this.setMode('poll');
     const poll = async () => {
       try {
-        const resp = await fetch('/api/state', { cache: 'no-store' });
+        const resp = await fetch(this.apiUrl('/api/state'), { cache: 'no-store' });
         if (!resp.ok) throw new Error('offline');
         const snap = await resp.json();
         this.onSnapshot?.(snap);
@@ -236,7 +324,7 @@ export class CircularSyncClient {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.LOCAL_STATE) || 'null');
       if (saved) return saved;
     } catch { /* ignore */ }
-    return { sightings: [], beacons: [], ondePings: [], alerts: [], contributors: {}, demoActive: false };
+    return { sightings: [], beacons: [], ondePings: [], alerts: [], feedbacks: [], history: {}, contributors: {}, accounts: {}, sessions: {}, demoActive: false };
   }
 
   writeLocalRaw(raw) {
@@ -261,19 +349,28 @@ export class CircularSyncClient {
 
   async post(endpoint, payload) {
     const profile = loadProfile();
-    const body = { deviceId: profile.deviceId, nickname: profile.nickname, ...payload };
+    const accountToken = loadAuthToken();
+    const body = { deviceId: profile.deviceId, nickname: profile.nickname, accountToken: accountToken || undefined, ...payload };
 
     if (this.mode !== 'local') {
       try {
-        const resp = await fetch(endpoint, {
+        const resp = await fetch(this.apiUrl(endpoint), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
         });
         const data = await resp.json();
         if (!resp.ok) return { ok: false, error: data.error || 'Falha ao enviar.' };
-        if (data.xpEarned) {
+        if (data.account) {
+          profile.nickname = data.account.nickname || profile.nickname;
+          profile.xp = data.account.xp ?? profile.xp;
+          profile.pointsBalance = data.account.pointsBalance ?? profile.pointsBalance;
+          profile.reports = data.account.reports ?? profile.reports;
+          saveProfile(profile);
+          this.onAccount?.(data.account);
+        } else if (data.xpEarned) {
           profile.xp = (profile.xp || 0) + data.xpEarned;
+          profile.pointsBalance = (profile.pointsBalance || 0) + data.xpEarned;
           if (endpoint !== '/api/onde') profile.reports = (profile.reports || 0) + 1;
           saveProfile(profile);
         }
@@ -294,16 +391,139 @@ export class CircularSyncClient {
     const award = action => {
       const delta = XP_RULES[action] || 0;
       profile.xp = (profile.xp || 0) + delta;
+      profile.pointsBalance = (profile.pointsBalance ?? profile.xp) + delta;
       if (action !== 'onde') profile.reports = (profile.reports || 0) + 1;
       saveProfile(profile);
-      raw.contributors[profile.deviceId] = {
-        deviceId: profile.deviceId,
-        nickname: profile.nickname,
-        xp: profile.xp,
-        reports: profile.reports
-      };
+      raw.accounts = raw.accounts || {};
+      raw.sessions = raw.sessions || {};
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      if (acc) {
+        acc.xp = (acc.xp || 0) + delta;
+        acc.pointsBalance = (acc.pointsBalance || 0) + delta;
+        if (action !== 'onde') acc.reports = (acc.reports || 0) + 1;
+        raw.contributors[acc.id] = {
+          deviceId: acc.id,
+          nickname: acc.nickname,
+          xp: acc.xp,
+          reports: acc.reports,
+          badges: acc.badges || [],
+          isUfrpeEmail: acc.isUfrpeEmail
+        };
+      } else {
+        raw.contributors[profile.deviceId] = {
+          deviceId: profile.deviceId,
+          nickname: profile.nickname,
+          xp: profile.xp,
+          reports: profile.reports
+        };
+      }
       return delta;
     };
+
+    raw.accounts = raw.accounts || {};
+    raw.sessions = raw.sessions || {};
+    const localPublicAcc = acc => acc ? ({
+      id: acc.id,
+      email: acc.email,
+      nickname: acc.nickname,
+      course: acc.course || '',
+      isUfrpeEmail: Boolean(acc.isUfrpeEmail),
+      xp: acc.xp || 0,
+      pointsBalance: acc.pointsBalance || 0,
+      reports: acc.reports || 0,
+      badges: acc.badges || [],
+      redemptions: acc.redemptions || [],
+      level: levelForXp(acc.xp || 0),
+      rank: 1
+    }) : null;
+
+    if (endpoint === '/api/auth/register') {
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Informe um e-mail válido.' };
+      const nCheck = validateDisplayName(String(body.nickname || '').trim() || deriveInstitutionalName(email), { email });
+      if (!nCheck.ok) return { ok: false, error: nCheck.error, suggestedName: nCheck.suggestedName || '' };
+      if (String(body.password || '').length < 6) return { ok: false, error: 'A senha precisa ter pelo menos 6 caracteres.' };
+      if (raw.accounts[email]) return { ok: false, error: 'Este e-mail já está cadastrado.' };
+      const isUfrpeEmail = /(@|\.)ufrpe\.br$/i.test(email);
+      const welcomeBonus = 20;
+      const acc = {
+        id: randomId('acc'),
+        email,
+        nickname: nCheck.value,
+        course: String(body.course || '').slice(0, 48),
+        isUfrpeEmail,
+        password: String(body.password),
+        xp: (profile.xp || 0) + welcomeBonus,
+        pointsBalance: (profile.pointsBalance ?? profile.xp ?? 0) + welcomeBonus,
+        reports: profile.reports || 0,
+        badges: isUfrpeEmail ? ['🎓 UFRPE'] : [],
+        redemptions: [],
+        createdAt: now
+      };
+      raw.accounts[email] = acc;
+      const token = randomId('tok');
+      raw.sessions[token] = email;
+      this.writeLocalRaw(raw);
+      return { ok: true, token, welcomeBonus, account: localPublicAcc(acc) };
+    }
+
+    if (endpoint === '/api/auth/login') {
+      const email = String(body.email || '').trim().toLowerCase();
+      const acc = raw.accounts[email];
+      if (!acc || acc.password !== String(body.password || '')) return { ok: false, error: 'E-mail ou senha incorretos.' };
+      const token = randomId('tok');
+      raw.sessions[token] = email;
+      this.writeLocalRaw(raw);
+      return { ok: true, token, account: localPublicAcc(acc) };
+    }
+
+    if (endpoint === '/api/auth/logout') {
+      if (body.accountToken) delete raw.sessions[body.accountToken];
+      this.writeLocalRaw(raw);
+      return { ok: true };
+    }
+
+    if (endpoint === '/api/account/me') {
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      return { ok: true, authenticated: Boolean(acc), account: localPublicAcc(acc), rewardsCatalog: REWARDS_CATALOG };
+    }
+
+    if (endpoint === '/api/rewards/redeem') {
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      if (!acc) return { ok: false, error: 'Entre ou crie sua conta grátis para resgatar recompensas.' };
+      const reward = REWARDS_CATALOG.find(r => r.id === body.rewardId);
+      if (!reward) return { ok: false, error: 'Recompensa não encontrada.' };
+      if (!reward.repeatable && (acc.redemptions || []).some(r => r.rewardId === reward.id)) {
+        return { ok: false, error: 'Você já desbloqueou esta recompensa!' };
+      }
+      if ((acc.pointsBalance || 0) < reward.cost) {
+        return { ok: false, error: `Faltam ${reward.cost - (acc.pointsBalance || 0)} pts para resgatar.` };
+      }
+      acc.pointsBalance -= reward.cost;
+      const code = `ONDE-UFRPE-${randomId('').replace('_', '').slice(0, 4).toUpperCase()}-${randomId('').replace('_', '').slice(0, 4).toUpperCase()}`;
+      const redemption = {
+        id: randomId('rd'),
+        code,
+        rewardId: reward.id,
+        title: reward.title,
+        icon: reward.icon,
+        cost: reward.cost,
+        tag: reward.tag,
+        note: String(body.note || '').slice(0, 140),
+        redeemedAt: now,
+        status: reward.category === 'comunidade' ? 'ativo' : 'voucher_emitido'
+      };
+      acc.redemptions = acc.redemptions || [];
+      acc.redemptions.unshift(redemption);
+      acc.badges = acc.badges || [];
+      if (reward.id === 'selo_transrural' && !acc.badges.includes('🏅 Embaixador')) acc.badges.push('🏅 Embaixador');
+      if (reward.id === 'moldura_ufrpe' && !acc.badges.includes('✨ Ouro UFRPE')) acc.badges.push('✨ Ouro UFRPE');
+      this.writeLocalRaw(raw);
+      return { ok: true, redemption, account: localPublicAcc(acc) };
+    }
 
     if (endpoint === '/api/sighting') {
       const stop = prepared.stops.find(st => st.id === body.stopId) || prepared.stops[0];
@@ -318,8 +538,15 @@ export class CircularSyncClient {
         deviceId: profile.deviceId,
         nickname: profile.nickname,
         ts: now,
-        confirmations: []
+        confirmations: [],
+        dismissals: []
       });
+      if (body.crowding) {
+        raw.history = raw.history || {};
+        const sk = getHistoricalSlotKey(recifeClock(now));
+        if (!raw.history[sk]) raw.history[sk] = { crowding: { tranquilo: 0, enchendo: 0, lotado: 0 }, tripSamples: 0, loopMinSum: 0 };
+        if (raw.history[sk].crowding[body.crowding] != null) raw.history[sk].crowding[body.crowding] += 1;
+      }
       const xpEarned = award('sighting');
       this.writeLocalRaw(raw);
       return { ok: true, xpEarned };
@@ -327,13 +554,49 @@ export class CircularSyncClient {
 
     if (endpoint === '/api/confirm') {
       const t = raw.sightings.find(s => s.id === body.sightingId);
-      if (t && !t.confirmations.includes(profile.deviceId)) {
-        t.confirmations.push(profile.deviceId);
-        const xpEarned = award('confirm');
-        this.writeLocalRaw(raw);
-        return { ok: true, xpEarned };
+      if (t) {
+        t.confirmations = t.confirmations || [];
+        t.dismissals = (t.dismissals || []).filter(id => id !== profile.deviceId);
+        if (!t.confirmations.includes(profile.deviceId)) {
+          t.confirmations.push(profile.deviceId);
+          const xpEarned = award('confirm');
+          this.writeLocalRaw(raw);
+          return { ok: true, xpEarned };
+        }
       }
       return { ok: false, error: 'Relato já confirmado ou expirado.' };
+    }
+
+    if (endpoint === '/api/dismiss') {
+      const t = raw.sightings.find(s => s.id === body.sightingId);
+      if (t) {
+        t.dismissals = t.dismissals || [];
+        t.confirmations = (t.confirmations || []).filter(id => id !== profile.deviceId);
+        if (!t.dismissals.includes(profile.deviceId)) {
+          t.dismissals.push(profile.deviceId);
+          const xpEarned = award('dismiss');
+          this.writeLocalRaw(raw);
+          return { ok: true, dismissals: t.dismissals.length, xpEarned };
+        }
+      }
+      return { ok: false, error: 'Relato já atualizado ou expirado.' };
+    }
+
+    if (endpoint === '/api/feedback') {
+      const crowding = ['tranquilo', 'enchendo', 'lotado'].includes(body.crowding) ? body.crowding : null;
+      const accessibility = ['rampa_ok', 'rampa_indisponivel'].includes(body.accessibility) ? body.accessibility : null;
+      if (!crowding && !accessibility) return { ok: false, error: 'Selecione lotação ou rampa.' };
+      raw.feedbacks = raw.feedbacks || [];
+      raw.feedbacks.unshift({ id: randomId('fb'), crowding, accessibility, deviceId: profile.deviceId, nickname: profile.nickname, ts: now });
+      if (crowding) {
+        raw.history = raw.history || {};
+        const sk = getHistoricalSlotKey(recifeClock(now));
+        if (!raw.history[sk]) raw.history[sk] = { crowding: { tranquilo: 0, enchendo: 0, lotado: 0 }, tripSamples: 0, loopMinSum: 0 };
+        raw.history[sk].crowding[crowding] += 1;
+      }
+      const xpEarned = award('feedback');
+      this.writeLocalRaw(raw);
+      return { ok: true, xpEarned };
     }
 
     if (endpoint === '/api/onde') {
@@ -457,6 +720,11 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/route/preview') {
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      if (!acc || acc.role !== 'admin') {
+        return { ok: false, error: 'Acesso restrito: apenas administradores podem editar as paradas oficiais.' };
+      }
       const stops = body.stops || [];
       if (stops.length < 2) return { ok: false, error: 'Marque pelo menos 2 paradas.' };
       const routed = routeInternalCampusLoop(stops);
@@ -465,6 +733,11 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/route') {
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      if (!acc || acc.role !== 'admin') {
+        return { ok: false, error: 'Acesso restrito: apenas administradores podem alterar a rota oficial.' };
+      }
       const stops = (body.stops || []).map((st, idx) => ({
         id: st.id || `parada_${idx + 1}`,
         order: idx + 1,

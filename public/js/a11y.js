@@ -137,9 +137,11 @@ export function buildSpokenStatus(snapshot, myStopId) {
   } else if (bus.source === 'sighting') {
     const min = bus.ageSec < 45 ? 'agora mesmo' : `há ${Math.max(1, Math.round(bus.ageSec / 60))} minutos`;
     parts.push(
-      bus.movementState === 'stopped'
-        ? `Circular parado em ${bus.lastStop.shortName} ${min}, com espera média de 10 minutos na parada.`
-        : `Circular avistado em deslocamento ${min} em ${bus.lastStop.shortName}, sentido ${bus.nextStop.shortName}.`
+      bus.departedByPeers
+        ? `Estudantes avisaram que o Circular já saiu de ${bus.lastStop.shortName}, seguindo para ${bus.nextStop.shortName}.`
+        : bus.movementState === 'stopped'
+          ? `Circular parado em ${bus.lastStop.shortName} ${min}, com espera média de 10 minutos na parada.`
+          : `Circular avistado em deslocamento ${min} em ${bus.lastStop.shortName}, sentido ${bus.nextStop.shortName}.`
     );
   } else if (bus.source === 'demo') {
     parts.push(
@@ -149,11 +151,16 @@ export function buildSpokenStatus(snapshot, myStopId) {
     );
   } else {
     parts.push('Ainda não há relato recente do Circular da UFRPE nos últimos minutos.');
+    if (snapshot.historical?.summary) {
+      parts.push(snapshot.historical.summary);
+    }
   }
 
   if (myStop && myStop.etaMin != null) {
     if (myStop.etaMin === 0) {
       parts.push(`O Circular está chegando agora na sua parada, ${myStop.shortName}.`);
+    } else if (myStop.etaMinLow != null && myStop.etaMinHigh > myStop.etaMinLow) {
+      parts.push(`Estimativa entre ${myStop.etaMinLow} e ${myStop.etaMinHigh} minutos até sua parada, ${myStop.shortName}.`);
     } else {
       parts.push(`Estimativa de ${myStop.etaMin} ${myStop.etaMin === 1 ? 'minuto' : 'minutos'} até sua parada, ${myStop.shortName}.`);
     }

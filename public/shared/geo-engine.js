@@ -28,6 +28,8 @@ export const LIMITS = {
 export const XP_RULES = {
   sighting: 15,
   confirm: 8,
+  dismiss: 6,
+  feedback: 10,
   onde: 3,
   alert: 12,
   beacon_tick: 5,
@@ -40,6 +42,236 @@ export const LEVELS = [
   { minXp: 120, title: 'Guia do CEGOE', badge: '🧭' },
   { minXp: 250, title: 'Guardião da Transrural', badge: '🚌' },
   { minXp: 500, title: 'Lenda do Circular', badge: '🏆' }
+];
+
+// =========================================================================
+// Institutional Name Pairing (@ufrpe.br) & Strict Profanity / Anti-Troll Filter
+// =========================================================================
+const BLOCKED_EXACT_WORDS = new Set([
+  'cu', 'cus', 'cuzao', 'cuzona', 'cuzinho', 'cuzinha',
+  'puta', 'puto', 'putas', 'putos', 'putaria', 'putinha', 'putao', 'fdp', 'pqp', 'vsf', 'vtnc', 'tnc', 'krl', 'crl', 'kct', 'pnc',
+  'porra', 'caralho', 'karalho', 'carai', 'cacete', 'kacete', 'buceta', 'boceta', 'xoxota', 'xereca', 'xota', 'perereca',
+  'piroca', 'pika', 'pica', 'rola', 'pau', 'pinto', 'penis', 'vagina', 'boquete', 'punheta', 'siririca', 'gozar', 'gozo', 'sexo', 'anal', 'orgia', 'porn', 'porno', 'hentai', 'milf', 'nude', 'nudes',
+  'merda', 'bosta', 'foda', 'foder', 'fuder', 'fodase', 'fudido', 'fodido', 'arrombado', 'arrombada', 'desgraca', 'desgracado',
+  'viado', 'veado', 'bicha', 'boiola', 'sapatao', 'traveco', 'macaco', 'crioulo', 'nazista', 'nazi', 'hitler', 'facista', 'estupro', 'estuprador', 'pedofilo',
+  'corno', 'corna', 'otario', 'otaria', 'idiota', 'imbecil', 'retardado', 'retardada', 'babaca', 'trouxa', 'vagabundo', 'vagabunda', 'piranha', 'vadia', 'safado', 'safada', 'pilantra', 'escroto', 'escrota', 'nojento', 'lixo',
+  'fuck', 'fucker', 'shit', 'bitch', 'asshole', 'dick', 'cock', 'pussy', 'cunt', 'whore', 'slut', 'nigger', 'faggot',
+  'teste', 'test', 'asdf', 'asdfg', 'qwerty', 'qwert', 'zxcv', 'aaaa', 'bbbb', 'xxxx', 'zzzz', 'kkkk', 'haha', 'hahaha', 'huehue', 'rsrs', 'bla', 'blabla', 'anonimo', 'semnome', 'ninguem', 'fulano', 'ciclano', 'beltrano', 'zoeira', 'troll', 'hacker'
+]);
+
+const BLOCKED_ROOT_PATTERNS = [
+  /caralh/, /bucet/, /bocet/, /xoxot/, /xerec/, /piroc/, /punhet/, /boquet/, /arrombad/,
+  /fod[aei]s/, /fud[ei]r/, /fudid/, /fodid/, /putari/, /putinh/, /cuzao/, /cuzinh/,
+  /filhodaput/, /va[it]omarnoc/, /pau[n]?ocu/, /estupr/, /pedofil/, /nazist/, /hitler/,
+  /vagabund/, /retardad/, /escrot/, /chupap/, /mamad/, /pinto[gs]/, /rola[s]?g/, /pika[gs]/,
+  /asdf/, /qwert/, /zxcvb/, /hjkl/
+];
+
+const RESERVED_IMPERSONATION_WORDS = new Set([
+  'admin', 'administrador', 'administradora', 'moderador', 'moderadora', 'reitor', 'reitoria',
+  'motorista', 'oficial', 'sistema', 'suporte', 'staff', 'root', 'ceo', 'bot'
+]);
+
+function normalizeForModeration(str) {
+  const leetMap = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i' };
+  const stripped = String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[013457@$!]/g, ch => leetMap[ch] || ch);
+  return stripped;
+}
+
+/**
+ * Derives a clean, capitalized display name from an institutional @ufrpe.br email.
+ * Example: "igor.santos@ufrpe.br" -> "Igor Santos"
+ */
+export function deriveInstitutionalName(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!/(@|\.)ufrpe\.br$/i.test(clean)) return '';
+  const local = clean.split('@')[0] || '';
+  const tokens = local
+    .replace(/\d+$/g, '')
+    .split(/[._-]+/)
+    .map(t => t.replace(/[^a-zà-öø-ÿ]/gi, ''))
+    .filter(t => t.length >= 2);
+  if (tokens.length === 0) return '';
+  const titled = tokens
+    .slice(0, 3)
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ')
+    .slice(0, 24)
+    .trim();
+  return titled;
+}
+
+/**
+ * Validates student display names against profanity, leetspeak/spaced obfuscation,
+ * absurd gibberish, URLs, and institutional impersonation while preserving real Brazilian names & UFRPE courses.
+ */
+export function validateDisplayName(rawName, { email = '', allowAdminReserved = false } = {}) {
+  const cleaned = String(rawName || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length < 3) {
+    return { ok: false, error: 'Use um nome real com pelo menos 3 letras (ex.: Igor Santos).' };
+  }
+  if (cleaned.length > 24) {
+    return { ok: false, error: 'O nome deve ter no máximo 24 caracteres.' };
+  }
+  if (/https?:\/\/|www\.|\.com|\.br|@|(\d{4,})/i.test(cleaned)) {
+    return { ok: false, error: 'Não use links, arrobas ou sequências de números no nome.' };
+  }
+  // Allow only Latin letters (with PT-BR accents), spaces, dot, hyphen, middle dot, apostrophe
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s·.\-']*$/.test(cleaned)) {
+    return { ok: false, error: 'Use apenas letras e espaços no nome (sem emojis, símbolos estranhos ou números).' };
+  }
+  // Must have at least 70% actual letters and no 4+ identical characters in a row
+  const letterCount = (cleaned.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+  if (letterCount < 3 || letterCount / cleaned.replace(/\s/g, '').length < 0.75) {
+    return { ok: false, error: 'Informe um nome legível (ex.: Maria Silva ou João · BCC).' };
+  }
+  if (/(.)\1{3,}/i.test(cleaned.replace(/\s/g, ''))) {
+    return { ok: false, error: 'Evite letras repetidas em excesso no nome.' };
+  }
+  // Require at least one vowel and block keyboard-mashing consonant runs (5+ consonants in a row)
+  if (!/[aeiouáéíóúâêîôûãõàü]/i.test(cleaned)) {
+    return { ok: false, error: 'Informe um nome válido e pronunciável.' };
+  }
+  const normPlain = normalizeForModeration(cleaned);
+  if (/[bcdfghjklmnpqrstvwxyz]{5,}/i.test(normPlain)) {
+    return { ok: false, error: 'Informe um nome real legível (sem sequências aleatórias de teclas).' };
+  }
+
+  const norm = normalizeForModeration(cleaned);
+  const words = norm.split(/[^a-z]+/).filter(Boolean);
+  const collapsed = words.join('').replace(/(.)\1+/g, '$1');
+  const fullJoined = words.join('');
+
+  // Check each word (and single-letter spaced bypasses like "p u t a" -> fullJoined)
+  for (const w of words) {
+    const wCollapsed = w.replace(/(.)\1+/g, '$1');
+    if (BLOCKED_EXACT_WORDS.has(w) || BLOCKED_EXACT_WORDS.has(wCollapsed)) {
+      return { ok: false, error: 'Nome não permitido. Use seu nome real ou nome + curso (sem termos impróprios).' };
+    }
+    if (!allowAdminReserved && RESERVED_IMPERSONATION_WORDS.has(w)) {
+      return { ok: false, error: `O termo "${w}" é reservado para a instituição/equipe do aplicativo.` };
+    }
+  }
+
+  // Catch spaced-out single-character obfuscation (e.g. "p u t a", "c u z a o")
+  const hasSingleCharRuns = words.filter(w => w.length === 1).length >= 3;
+  if (hasSingleCharRuns && (BLOCKED_EXACT_WORDS.has(fullJoined) || BLOCKED_EXACT_WORDS.has(collapsed))) {
+    return { ok: false, error: 'Nome não permitido. Use seu nome real sem termos impróprios.' };
+  }
+  if (BLOCKED_EXACT_WORDS.has(fullJoined) || BLOCKED_EXACT_WORDS.has(collapsed)) {
+    return { ok: false, error: 'Nome não permitido. Use seu nome real sem termos impróprios.' };
+  }
+
+  for (const rx of BLOCKED_ROOT_PATTERNS) {
+    if (rx.test(fullJoined) || rx.test(collapsed)) {
+      return { ok: false, error: 'Nome não permitido pela política de convivência da UFRPE.' };
+    }
+  }
+
+  // If institutional @ufrpe.br email has a clear name prefix (>= 3 letters), encourage/pair consistency
+  const instName = deriveInstitutionalName(email);
+  if (instName && words.length > 0) {
+    const instTokens = normalizeForModeration(instName).split(/[^a-z]+/).filter(t => t.length >= 3);
+    const nameTokens = words.filter(t => t.length >= 2);
+    if (instTokens.length > 0) {
+      const matchesInstitutional = instTokens.some(it =>
+        nameTokens.some(nt => nt === it || nt.startsWith(it.slice(0, 3)) || it.startsWith(nt.slice(0, 3)))
+      );
+      if (!matchesInstitutional) {
+        return {
+          ok: false,
+          suggestedName: instName,
+          error: `Para contas @ufrpe.br, o nome precisa corresponder à sua conta institucional (sugestão: "${instName}").`
+        };
+      }
+    }
+  }
+
+  return { ok: true, value: cleaned };
+}
+
+/**
+ * Two-way rewards catalog ("Via de mão dupla") for Onde? — Circular UFRPE.
+ * Clearly distinguishes immediately active community perks from UFRPE pilot/partner vouchers.
+ */
+export const REWARDS_CATALOG = [
+  {
+    id: 'selo_transrural',
+    title: 'Selo "Embaixador da Transrural"',
+    icon: '🏅',
+    cost: 80,
+    category: 'comunidade',
+    tag: 'Ativo agora',
+    repeatable: false,
+    description: 'Exibe o selo exclusivo de Embaixador ao lado do seu nome no ranking Olheiros da Rural.'
+  },
+  {
+    id: 'voto_roadmap',
+    title: 'Sugestão Prioritária no App',
+    icon: '📣',
+    cost: 100,
+    category: 'comunidade',
+    tag: 'Ativo agora',
+    repeatable: true,
+    description: 'Envia uma ideia ou melhoria prioritária com destaque direto para a equipe do Onde? UFRPE.'
+  },
+  {
+    id: 'moldura_ufrpe',
+    title: 'Insígnia Ouro UFRPE no Perfil',
+    icon: '✨',
+    cost: 120,
+    category: 'comunidade',
+    tag: 'Ativo agora',
+    repeatable: false,
+    description: 'Desbloqueia a moldura especial Azul & Ouro da UFRPE no seu perfil de colaborador.'
+  },
+  {
+    id: 'cafe_cantina',
+    title: 'Vale Café / Lanche (Cantina Parceira)',
+    icon: '☕',
+    cost: 250,
+    category: 'parceiros',
+    tag: 'Voucher Piloto UFRPE',
+    repeatable: true,
+    description: 'Gera um código verificável para troca em cantinas/lanchonetes parceiras do Campus Dois Irmãos.'
+  },
+  {
+    id: 'xerox_20',
+    title: 'Pacote 20 Impressões / Cópias',
+    icon: '📄',
+    cost: 300,
+    category: 'parceiros',
+    tag: 'Voucher Piloto UFRPE',
+    repeatable: true,
+    description: 'Gera voucher de 20 impressões P&B em pontos de cópia / Diretórios Acadêmicos parceiros.'
+  },
+  {
+    id: 'kit_adesivos',
+    title: 'Kit Adesivos + Botton "Onde? UFRPE"',
+    icon: '🚌',
+    cost: 400,
+    category: 'parceiros',
+    tag: 'Voucher Piloto UFRPE',
+    repeatable: true,
+    description: 'Retire um kit exclusivo do projeto Onde? nos pontos de apoio da equipe no campus.'
+  },
+  {
+    id: 'horas_acc',
+    title: 'Certificado 10h Atividades Complementares (ACC)',
+    icon: '📜',
+    cost: 500,
+    category: 'extensao',
+    tag: 'Extensão UFRPE',
+    repeatable: true,
+    description: 'Gera comprovante verificável de colaboração contínua para solicitação de horas de extensão/ACC (sujeito a homologação na UFRPE).'
+  }
 ];
 
 export function levelForXp(xp = 0) {
@@ -74,6 +306,186 @@ export function shortestLoopDelta(length, sA, sB) {
   const fwd = forwardLoopDistance(length, sA, sB);
   const bwd = length - fwd;
   return Math.min(fwd, bwd);
+}
+
+/**
+ * Signed shortest delta along the closed loop from sA to sB in [-length/2, +length/2].
+ */
+export function signedLoopDelta(length, sA, sB) {
+  let d = (((sB - sA) % length) + length) % length;
+  if (d > length / 2) d -= length;
+  return d;
+}
+
+/**
+ * Uber-inspired 1D constant-velocity Kalman filter in route-distance space (s, v).
+ * Filters noisy GPS multipath reflections from campus trees/buildings while tracking speed smoothly.
+ */
+export function kalmanStep1D(prevKalman, measS, dtSec, accuracyM, loopLength) {
+  const sigmaMeas = Math.max(8, Math.min(80, Number(accuracyM) || 20));
+  const R = sigmaMeas * sigmaMeas;
+
+  if (!prevKalman || typeof prevKalman.s !== 'number' || dtSec <= 0 || dtSec > 180) {
+    return {
+      s: ((measS % loopLength) + loopLength) % loopLength,
+      v: 0, // m/s along loop
+      p00: R,
+      p01: 0,
+      p10: 0,
+      p11: 9 // initial velocity variance (~3 m/s std)
+    };
+  }
+
+  const dt = Math.max(0.5, Math.min(60, dtSec));
+  // 1. Predict: x_pred = F * x
+  const predS = ((prevKalman.s + prevKalman.v * dt) % loopLength + loopLength) % loopLength;
+  const predV = Math.max(0, Math.min(20, prevKalman.v * 0.96)); // gentle drag toward realistic campus speed
+
+  // Process noise Q (constant-acceleration model, sigmaA = 0.65 m/s^2)
+  const qA = 0.65 * 0.65;
+  const dt2 = dt * dt;
+  const dt3 = dt2 * dt;
+  const dt4 = dt2 * dt2;
+  const q00 = 0.25 * dt4 * qA;
+  const q01 = 0.5 * dt3 * qA;
+  const q11 = dt2 * qA;
+
+  // P_pred = F * P * F^T + Q
+  const p00 = prevKalman.p00 + dt * (prevKalman.p10 + prevKalman.p01) + dt2 * prevKalman.p11 + q00;
+  const p01 = prevKalman.p01 + dt * prevKalman.p11 + q01;
+  const p10 = prevKalman.p10 + dt * prevKalman.p11 + q01;
+  const p11 = prevKalman.p11 + q11;
+
+  // 2. Innovation (shortest signed distance on the closed campus loop)
+  const y = signedLoopDelta(loopLength, predS, measS);
+  const S = p00 + R;
+  const k0 = p00 / S;
+  const k1 = p10 / S;
+
+  // 3. Update state (clamp velocity to forward campus range 0..20 m/s)
+  const nextS = ((predS + k0 * y) % loopLength + loopLength) % loopLength;
+  const nextV = Math.max(0, Math.min(20, predV + k1 * y));
+
+  return {
+    s: nextS,
+    v: +nextV.toFixed(3),
+    p00: Math.max(4, (1 - k0) * p00),
+    p01: (1 - k0) * p01,
+    p10: p10 - k1 * p00,
+    p11: Math.max(0.05, p11 - k1 * p01)
+  };
+}
+
+/**
+ * Waze-inspired silent contributor trust score (Bayesian prior centered at 1.0, range 0.45..1.35).
+ * Never publicly shames users; silently weights sighting confidence and validation votes.
+ */
+export function computeTrustScore(contributor) {
+  if (!contributor) return 1.0;
+  const confirmed = Math.max(0, Number(contributor.confirmedCount) || 0);
+  const dismissed = Math.max(0, Number(contributor.dismissedCount) || 0);
+  const raw = (3 + confirmed * 1.25) / (3 + confirmed + dismissed * 1.45);
+  return +Math.max(0.45, Math.min(1.35, raw)).toFixed(2);
+}
+
+/**
+ * Google Maps-inspired anonymous 30-min campus historical slot key & baseline UFRPE Dois Irmãos priors.
+ */
+export function getHistoricalSlotKey(clock) {
+  const dayType = clock.isWeekday ? 'wd' : 'we';
+  const half = clock.minute >= 30 ? '30' : '00';
+  const hh = String(clock.hour).padStart(2, '0');
+  return `${dayType}_${hh}_${half}`;
+}
+
+export function getHistoricalEstimate(historyMap, clock, shift = 'day') {
+  const slotKey = getHistoricalSlotKey(clock);
+  const slotStart = `${String(clock.hour).padStart(2, '0')}:${clock.minute >= 30 ? '30' : '00'}`;
+  const endTotal = clock.hour * 60 + (clock.minute >= 30 ? 60 : 30);
+  const slotEnd = `${String(Math.floor(endTotal / 60) % 24).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+  const windowLabel = `${slotStart}–${slotEnd}`;
+
+  // Campus Dois Irmãos realistic baseline priors (clearly tagged as historical, overridden as data grows)
+  let baseCrowd = 'tranquilo';
+  let baseLoopMin = shift === 'night' ? 35 : 45;
+  let periodNote = 'fluxo moderado no campus';
+
+  if (!clock.isWeekday || !clock.inOperatingWindow) {
+    baseCrowd = 'tranquilo';
+    periodNote = 'fora do expediente padrão (seg–sex 07h–22h30)';
+  } else if (clock.totalMin >= 450 && clock.totalMin <= 539) {
+    baseCrowd = 'enchendo';
+    baseLoopMin = 48;
+    periodNote = 'entrada de aulas da manhã';
+  } else if (clock.totalMin >= 690 && clock.totalMin <= 810) {
+    baseCrowd = 'lotado';
+    baseLoopMin = 50;
+    periodNote = 'horário de almoço / pico do RU';
+  } else if (clock.totalMin >= 1020 && clock.totalMin <= 1139) {
+    baseCrowd = 'enchendo';
+    baseLoopMin = 48;
+    periodNote = 'troca de turno tarde → noite';
+  } else if (shift === 'night') {
+    baseCrowd = 'tranquilo';
+    baseLoopMin = 35;
+    periodNote = 'turno noturno sem Zootecnia e Pesca';
+  }
+
+  const rec = historyMap?.[slotKey] || null;
+  const crowdCounts = {
+    tranquilo: (baseCrowd === 'tranquilo' ? 2 : 0) + (rec?.crowding?.tranquilo || 0),
+    enchendo: (baseCrowd === 'enchendo' ? 2 : 0) + (rec?.crowding?.enchendo || 0),
+    lotado: (baseCrowd === 'lotado' ? 2 : 0) + (rec?.crowding?.lotado || 0)
+  };
+  const typicalCrowding = Object.entries(crowdCounts).sort((a, b) => b[1] - a[1])[0][0];
+  const observedSamples =
+    (rec?.crowding?.tranquilo || 0) +
+    (rec?.crowding?.enchendo || 0) +
+    (rec?.crowding?.lotado || 0) +
+    (rec?.tripSamples || 0);
+
+  const avgLoopMin = rec?.tripSamples > 0
+    ? Math.round((baseLoopMin * 2 + rec.loopMinSum) / (2 + rec.tripSamples))
+    : baseLoopMin;
+
+  const crowdText = { tranquilo: '● Tranquilo', enchendo: '▲ Enchendo', lotado: '■ Lotado' }[typicalCrowding];
+  const summary = clock.inOperatingWindow
+    ? `Padrão histórico (${windowLabel} · ${periodNote}): costuma ficar ${crowdText}, volta média ~${avgLoopMin} min.`
+    : `Fora do expediente padrão (07h–22h30). Consulte relatos caso haja operação especial.`;
+
+  return {
+    slotKey,
+    windowLabel,
+    periodNote,
+    typicalCrowding,
+    avgLoopMin,
+    observedSamples,
+    isObserved: observedSamples >= 3,
+    summary
+  };
+}
+
+/**
+ * Computes an honest Uber-style ETA confidence interval [etaMinLow, etaMinHigh] around etaMin.
+ */
+export function computeEtaRange(etaMin, confidence = 0.7, movementState = 'stopped') {
+  if (etaMin == null) return { etaMinLow: null, etaMinHigh: null, etaRangeLabel: '--' };
+  if (etaMin === 0) return { etaMinLow: 0, etaMinHigh: 0, etaRangeLabel: 'AGORA' };
+  const spreadRatio =
+    movementState === 'uncertain' || confidence < 0.6
+      ? 0.28
+      : confidence >= 0.85
+        ? 0.14
+        : 0.2;
+  const minPad = confidence >= 0.85 ? 1 : 2;
+  const pad = Math.max(minPad, Math.round(etaMin * spreadRatio));
+  const low = Math.max(1, etaMin - Math.floor(pad * 0.65));
+  const high = Math.max(low + 1, etaMin + Math.ceil(pad * 0.85));
+  return {
+    etaMinLow: low,
+    etaMinHigh: high,
+    etaRangeLabel: `${low}–${high}`
+  };
 }
 
 /**
@@ -317,11 +729,12 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
 
   // Check impossible teleport jumps against previous fix
   let speedKmh = 0;
+  let dtSec = 0;
   let progressM = prevSession?.progressM || 0;
   let lastMovedAt = prevSession?.lastMovedAt || nowMs;
 
   if (prevSession && prevSession.lastTs && nowMs > prevSession.lastTs) {
-    const dtSec = Math.max(1, (nowMs - prevSession.lastTs) / 1000);
+    dtSec = Math.max(1, (nowMs - prevSession.lastTs) / 1000);
     const rawJumpM = haversineMetres(prevSession.lat, prevSession.lng, lat, lng);
     speedKmh = (rawJumpM / dtSec) * 3.6;
 
@@ -343,6 +756,14 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
     }
   }
 
+  // Uber-inspired 1D Kalman filtering along route-distance s to suppress campus GPS jitter
+  const kalman = demo
+    ? null
+    : kalmanStep1D(prevSession?.kalman || null, proj.s, dtSec, accuracy, prepared.length);
+  const effectiveS = kalman ? Math.round(kalman.s) : proj.s;
+  const smoothPt = kalman ? pointAtDistance(prepared, effectiveS) : { lat: proj.snappedLat, lng: proj.snappedLng };
+  const effectiveSpeedKmh = kalman && prevSession ? Math.max(speedKmh * 0.35, kalman.v * 3.6) : speedKmh;
+
   // Auto-pause if stalled: allow up to 12 min while parked at a UFRPE stop (since the Circular waits ~10 min),
   // and 5 min if stalled far from any stop (student likely got off)
   const atAnyStop = proj.nearestStopDist <= 75;
@@ -363,7 +784,7 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
   );
   if (!demo && liveVerifiedPeers.length > 0) {
     const agrees = liveVerifiedPeers.some(
-      peer => shortestLoopDelta(prepared.length, peer.s, proj.s) <= LIMITS.CONSENSUS_AGREE_M
+      peer => shortestLoopDelta(prepared.length, peer.s, effectiveS) <= LIMITS.CONSENSUS_AGREE_M
     );
     if (!agrees) {
       return {
@@ -391,13 +812,15 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
   const nextSession = {
     deviceId: fix.deviceId,
     nickname: fix.nickname || 'Estudante',
-    lat: proj.snappedLat,
-    lng: proj.snappedLng,
+    lat: smoothPt.lat,
+    lng: smoothPt.lng,
     rawLat: lat,
     rawLng: lng,
-    s: proj.s,
+    s: effectiveS,
+    rawS: proj.s,
+    kalman,
     accuracy: Math.round(accuracy),
-    speedKmh: Math.round(speedKmh),
+    speedKmh: Math.round(effectiveSpeedKmh),
     progressM: Math.round(progressM),
     fixes: (prevSession?.fixes || 0) + 1,
     startedAt: prevSession?.startedAt || nowMs,
@@ -405,7 +828,7 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
     lastMovedAt,
     status,
     demo: Boolean(demo),
-    isStopped: Boolean(fix.isStopped ?? (speedKmh < LIMITS.MIN_VERIFY_SPEED_KMH && atAnyStop)),
+    isStopped: Boolean(fix.isStopped ?? (effectiveSpeedKmh < LIMITS.MIN_VERIFY_SPEED_KMH && atAnyStop)),
     dwellRemainingSec: fix.dwellRemainingSec != null ? Math.max(0, Math.round(fix.dwellRemainingSec)) : null,
     nearestStopId: proj.nearestStop.id
   };
@@ -470,12 +893,30 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
   const campus = campusOverride ? { ...UFRPE_CAMPUS, ...campusOverride } : UFRPE_CAMPUS;
   const clock = recifeClock(nowMs);
   const effectiveShift = scheduleMeta?.shift || clock.autoShift;
-  const activeLoopMinutes =
+  const historical = getHistoricalEstimate(rawState.history, clock, effectiveShift);
+  const baseLoopMinutes =
     effectiveShift === 'night'
       ? (campus.nightLoopMinutes || Math.max(10, Math.round((campus.typicalLoopMinutes || 25) * 0.72)))
       : (campus.typicalLoopMinutes || 25);
+  const activeLoopMinutes = historical.isObserved ? historical.avgLoopMin : baseLoopMinutes;
+
+  const contributors = rawState.contributors || {};
+  const trustOf = devId => computeTrustScore(contributors[devId]);
+
   const sightings = (rawState.sightings || [])
     .filter(s => nowMs - s.ts <= LIMITS.SIGHTING_TTL_MS)
+    .sort((a, b) => b.ts - a.ts);
+
+  // Waze-style bilateral filtering: skip sightings strongly debunked/invalidated by peers
+  const activeSightings = sightings.filter(s => {
+    const wConf = (s.confirmations || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const wDism = (s.dismissals || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const authorTrust = trustOf(s.deviceId);
+    return wDism < wConf + 2 * authorTrust;
+  });
+
+  const feedbacks = (rawState.feedbacks || [])
+    .filter(f => nowMs - f.ts <= 35 * 60 * 1000)
     .sort((a, b) => b.ts - a.ts);
 
   const beacons = (rawState.beacons || [])
@@ -505,17 +946,18 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
   }
   const totalWaiting = Object.values(waitingByStop).reduce((a, b) => a + b, 0);
 
-  // Latest crowding & physical accessibility (wheelchair ramp/lift) reports within 25 min
-  const crowdingReport = sightings.find(s => s.crowding && nowMs - s.ts <= 20 * 60 * 1000);
+  // Latest crowding & physical accessibility reports from sightings OR post-trip 1-tap feedbacks
+  const combinedQuality = [...activeSightings, ...feedbacks].sort((a, b) => b.ts - a.ts);
+  const crowdingReport = combinedQuality.find(s => s.crowding && nowMs - s.ts <= 25 * 60 * 1000);
   const crowding = crowdingReport?.crowding || null;
-  const rampReport = sightings.find(s => s.accessibility && nowMs - s.ts <= 35 * 60 * 1000);
+  const rampReport = combinedQuality.find(s => s.accessibility && nowMs - s.ts <= 35 * 60 * 1000);
   const busAccessibility = rampReport?.accessibility || null; // 'rampa_ok' | 'rampa_indisponivel' | null
 
   let bus = null;
 
   const stopWaitMin = campus.defaultStopWaitMinutes || LIMITS.DEFAULT_STOP_WAIT_MIN;
 
-  // Priority 1: Real verified student GPS beacon(s)
+  // Priority 1: Real verified student GPS beacon(s) (with Uber 1D Kalman smoothing)
   if (verifiedRealBeacons.length > 0) {
     const primary = verifiedRealBeacons[0];
     const pt = pointAtDistance(prepared, primary.s);
@@ -532,8 +974,10 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       lng: pt.lng,
       s: primary.s,
       heading: pt.heading,
+      speedKmh: primary.speedKmh || 0,
+      kalmanActive: Boolean(primary.kalman),
       confidence: Math.min(0.99, 0.92 + (verifiedRealBeacons.length - 1) * 0.03),
-      confidenceLabel: isStopped ? 'Ao vivo via GPS (parado no ponto)' : 'Ao vivo via GPS (em deslocamento)',
+      confidenceLabel: isStopped ? 'Ao vivo via GPS (parado no ponto)' : 'Ao vivo via GPS (Kalman suavizado)',
       ageSec: Math.max(0, Math.round((nowMs - primary.lastTs) / 1000)),
       activeBeacons: verifiedRealBeacons.length,
       lastStop: last.stop,
@@ -541,16 +985,23 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       nextStopDistM: next.distM,
       crowding,
       accessibility: busAccessibility,
-      latestSighting: sightings[0] || null
+      latestSighting: activeSightings[0] || null
     };
   }
   // Priority 2: Fresh crowdsourced student sighting ("Vi o Circular aqui!")
-  // Because the Circular tends to wait ~10 min at each stop, DO NOT prematurely animate/slide it away!
-  else if (sightings.length > 0) {
-    const latest = sightings[0];
+  // Combines 10-min UFRPE stop dwell + Waze bilateral validation ("Ainda está" / "Já saiu") + silent Trust Score
+  else if (activeSightings.length > 0) {
+    const latest = activeSightings[0];
     const stop = prepared.stops.find(st => st.id === latest.stopId) || prepared.stops[0];
     const ageMs = Math.max(0, nowMs - latest.ts);
     const ageMin = ageMs / 60000;
+
+    const confirmations = (latest.confirmations || []).length;
+    const dismissals = (latest.dismissals || []).length;
+    const weightedConf = (latest.confirmations || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const weightedDism = (latest.dismissals || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const authorTrust = trustOf(latest.deviceId);
+    const departedByPeers = latest.status === 'parado' && weightedDism >= 1 && weightedDism >= weightedConf;
 
     let movementState = 'stopped';
     let estS = stop.s;
@@ -559,6 +1010,17 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     if (activeAlert && activeAlert.kind !== 'bloqueio') {
       movementState = 'stopped';
       estS = stop.s;
+    } else if (departedByPeers) {
+      // Waze bilateral signal: peers confirmed the bus already left this stop!
+      const nextLeg = findNextStop(prepared, stop.s);
+      if (ageMin <= 14) {
+        movementState = 'moving';
+        const departAdvance = Math.min(Math.max(45, nextLeg.distM - 20), Math.max(60, ageMin * 90));
+        estS = Math.round((stop.s + departAdvance) % prepared.length);
+      } else {
+        movementState = 'uncertain';
+        estS = nextLeg.stop.s;
+      }
     } else if (latest.status === 'parado') {
       // Anchored strictly at the reported stop during the ~10-min dwell window!
       if (ageMin <= stopWaitMin) {
@@ -567,7 +1029,6 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
         estWaitLeftMin = Math.max(1, Math.round(stopWaitMin - ageMin));
       } else {
         movementState = 'uncertain';
-        // Only gentle bounded advance after the 10-min hold expires, never claiming live movement
         const movedAfterWaitMin = ageMin - stopWaitMin;
         const avgLoopMPerMin = prepared.length / (activeLoopMinutes * clock.factor);
         estS = Math.round((stop.s + Math.min(prepared.length * 0.35, movedAfterWaitMin * avgLoopMPerMin)) % prepared.length);
@@ -578,11 +1039,9 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
         movementState = 'moving';
         const rollingMPerMin = 220 / clock.factor;
         const nextLeg = findNextStop(prepared, stop.s);
-        // Never overshoot past the next stop without confirmation (it usually waits ~10 min there!)
         const cappedAdvance = Math.min(Math.max(40, nextLeg.distM - 15), ageMin * rollingMPerMin);
         estS = Math.round((stop.s + cappedAdvance) % prepared.length);
       } else if (ageMin <= stopWaitMin + 3) {
-        // Likely arrived and waiting at the next stop (~10 min dwell)
         movementState = 'stopped';
         const nextLeg = findNextStop(prepared, stop.s);
         estS = nextLeg.stop.s;
@@ -597,30 +1056,34 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     const pt = pointAtDistance(prepared, estS);
     const next = findNextStop(prepared, estS);
     const currentAnchorStop = movementState === 'stopped' ? findLastStop(prepared, estS).stop : stop;
-    const confirmations = (latest.confirmations || []).length;
 
-    const baseConf = Math.min(0.92, 0.72 + confirmations * 0.12);
-    const decay = Math.max(0.25, 1 - ageMin / 32);
-    const confidence = +Math.max(0.2, Math.min(0.95, baseConf * decay)).toFixed(2);
+    // Waze trust-weighted confidence with half-life decay on dismissals
+    const baseConf = Math.min(0.94, 0.72 * authorTrust + weightedConf * 0.12);
+    const dismissalDecay = Math.pow(0.58, weightedDism);
+    const ageDecay = Math.max(0.25, 1 - ageMin / 32);
+    const confidence = +Math.max(0.15, Math.min(0.95, baseConf * dismissalDecay * ageDecay)).toFixed(2);
 
     bus = {
       source: 'sighting',
       isDemo: false,
       movementState,
-      movementLabel:
-        movementState === 'stopped'
+      movementLabel: departedByPeers
+        ? '💨 Já saiu do ponto (avisado por colegas)'
+        : movementState === 'stopped'
           ? `🅿️ Parado no ponto (espera ~${stopWaitMin} min)`
           : movementState === 'moving'
             ? '💨 Passou há pouco'
             : '⏳ Última posição registrada',
+      departedByPeers,
       estWaitLeftMin,
       lat: pt.lat,
       lng: pt.lng,
       s: estS,
       heading: pt.heading,
       confidence,
-      confidenceLabel:
-        movementState === 'stopped'
+      confidenceLabel: departedByPeers
+        ? `Colegas avisaram que já saiu de ${stop.shortName}`
+        : movementState === 'stopped'
           ? `Parado em ${currentAnchorStop.shortName} (espera típica ~${stopWaitMin} min)`
           : confidence >= 0.7
             ? 'Relato recente em deslocamento'
@@ -630,9 +1093,10 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       lastStop: currentAnchorStop,
       nextStop: next.stop,
       nextStopDistM: next.distM,
-      crowding: latest.crowding || crowding,
-      accessibility: latest.accessibility || busAccessibility,
+      crowding: crowding || latest.crowding,
+      accessibility: busAccessibility || latest.accessibility,
       confirmations,
+      dismissals,
       latestSighting: latest
     };
   }
@@ -662,12 +1126,12 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       lastStop: last.stop,
       nextStop: next.stop,
       nextStopDistM: next.distM,
-      crowding: 'tranquilo',
-      accessibility: 'rampa_ok',
+      crowding: crowding || 'tranquilo',
+      accessibility: busAccessibility || 'rampa_ok',
       latestSighting: null
     };
   }
-  // Priority 4: Cold start
+  // Priority 4: Cold start (transparently paired with Google Maps-style historical campus pattern)
   else {
     bus = {
       source: 'unknown',
@@ -681,7 +1145,7 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       heading: 0,
       confidence: 0,
       confidenceLabel: clock.inOperatingWindow
-        ? 'Sem relato recente — seja o primeiro a avisar!'
+        ? 'Sem relato recente — veja o padrão histórico abaixo ou seja o primeiro a avisar!'
         : 'Fora do horário padrão (07:00–22:30)',
       ageSec: null,
       activeBeacons: 0,
@@ -689,12 +1153,12 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       nextStop: null,
       nextStopDistM: null,
       crowding: null,
-      accessibility: null,
+      accessibility: busAccessibility,
       latestSighting: null
     };
   }
 
-  // Per-stop ETAs around the loop (including estimated remaining wait when bus is stopped!)
+  // Per-stop ETAs around the loop with honest Uber-style confidence range [etaMinLow, etaMinHigh]
   const extraWaitMin = bus.movementState === 'stopped' ? (bus.estWaitLeftMin || 0) : 0;
   const stopEtas = prepared.stops.map(st => {
     const waiting = waitingByStop[st.id] || 0;
@@ -703,6 +1167,9 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
         ...st,
         waiting,
         etaMin: null,
+        etaMinLow: null,
+        etaMinHigh: null,
+        etaRangeLabel: '--',
         distanceM: null,
         isBusHere: false
       };
@@ -712,17 +1179,19 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     const etaMin = isBusHere
       ? 0
       : estimateTravelMinutes(prepared, bus.s, st.s, clock.factor, activeLoopMinutes, extraWaitMin);
+    const range = computeEtaRange(etaMin, bus.confidence, bus.movementState);
     return {
       ...st,
       waiting,
       etaMin,
+      ...range,
       distanceM: isBusHere ? 0 : distM,
       isBusHere
     };
   });
 
   // Top weekly contributors ("Olheiros da Rural")
-  const leaderboard = Object.values(rawState.contributors || {})
+  const leaderboard = Object.values(contributors)
     .sort((a, b) => (b.xp || 0) - (a.xp || 0))
     .slice(0, 10)
     .map((c, idx) => ({
@@ -730,6 +1199,8 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       nickname: c.nickname || 'Olheiro Anônimo',
       xp: c.xp || 0,
       reports: c.reports || 0,
+      badges: Array.isArray(c.badges) ? c.badges : [],
+      isUfrpeEmail: Boolean(c.isUfrpeEmail),
       level: levelForXp(c.xp || 0)
     }));
 
@@ -740,6 +1211,7 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     now: nowMs,
     clock,
     campus: { ...campus, loopDistanceMeters: Math.round(prepared.length), activeLoopMinutes },
+    historical,
     schedule: {
       shift: effectiveShift,
       autoShift: clock.autoShift,
@@ -763,13 +1235,14 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     stops: stopEtas,
     activeAlert,
     alerts: alerts.slice(0, 8),
-    sightings: sightings.slice(0, 12),
+    sightings: activeSightings.slice(0, 12),
     onde: {
       totalWaiting,
       byStop: waitingByStop,
       recent: ondePings.slice(-8).reverse()
     },
     leaderboard,
+    rewardsCatalog: REWARDS_CATALOG,
     demoActive: Boolean(rawState.demoActive)
   };
 }
