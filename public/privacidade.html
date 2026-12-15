@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1b2d4f" />
+  <title>Política de Privacidade — Onde? Circular UFRPE</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <style>
+    :root { --blue: #1b2d4f; --gold: #f9b233; --text: #1f2937; --muted: #4b5563; --bg: #f3f6fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
+    header { background: var(--blue); color: #fff; padding: 20px 16px; border-bottom: 4px solid var(--gold); }
+    header h1 { margin: 0 auto; max-width: 760px; font-size: 1.35rem; }
+    header p { margin: 4px auto 0; max-width: 760px; opacity: 0.85; font-size: 0.9rem; }
+    main { max-width: 760px; margin: 0 auto; padding: 8px 16px 48px; }
+    h2 { color: var(--blue); font-size: 1.1rem; margin-top: 28px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; background: #fff; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+    th { background: #eef2f8; color: var(--blue); }
+    .note { background: #fff; border-left: 4px solid var(--gold); padding: 10px 14px; border-radius: 8px; }
+    a { color: var(--blue); font-weight: 600; }
+    .back { display: inline-block; margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔒 Política de Privacidade — Onde? Circular UFRPE</h1>
+    <p>Última atualização: dezembro de 2026 · Em conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018)</p>
+  </header>
+  <main>
+    <p class="note">Resumo: você pode usar o mapa <strong>sem conta</strong>. Relatos e localização ao vivo são temporários e anônimos para os outros estudantes. A conta é opcional e você pode excluí-la a qualquer momento pelo próprio app.</p>
+
+    <h2>1. Quem é responsável</h2>
+    <p>O Onde? é um projeto estudantil independente de estudantes da UFRPE. Ele não é um serviço oficial da universidade.
+      Contato do responsável pelos dados: <strong>[preencher com o e-mail de contato do projeto]</strong>.</p>
+
+    <h2>2. Quais dados tratamos e por quanto tempo</h2>
+    <table>
+      <thead><tr><th>Dado</th><th>Para quê</th><th>Por quanto tempo</th></tr></thead>
+      <tbody>
+        <tr><td>Identificador aleatório do aparelho (gerado no seu celular)</td><td>Evitar spam, contar pontos de visitante sem pedir cadastro</td><td>Enquanto houver pontos de visitante associados; outros estudantes veem só um código derivado e irreversível</td></tr>
+        <tr><td>Relatos ("Vi o Circular", alertas, lotação, rampa)</td><td>Mostrar a posição estimada do ônibus</td><td>35 a 40 minutos; depois viram apenas estatística agregada e anônima por horário</td></tr>
+        <tr><td>Localização GPS ao vivo ("Estou nele")</td><td>Mostrar o ônibus no mapa enquanto você transmite</td><td>Só enquanto você transmite; cada posição expira em menos de 1 minuto. Fora da rota do campus nada é aceito.</td></tr>
+        <tr><td>Endereço IP (guardado apenas como código cifrado)</td><td>Bloquear abusos, como votos repetidos e criação em massa de contas</td><td>Junto com o relato correspondente (até 40 min) e nos limites diários de pontos (24 h)</td></tr>
+        <tr><td>Conta opcional: e-mail, nome, curso, senha (armazenada só como hash <em>scrypt</em>)</td><td>Guardar seus pontos, selos e vouchers entre aparelhos</td><td>Até você excluir a conta</td></tr>
+        <tr><td>Sessão de login</td><td>Manter você conectado</td><td>30 dias, ou até você sair</td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. Base legal</h2>
+    <p>Usamos o <strong>consentimento</strong> (art. 7º, I) para a conta e a transmissão de GPS, que você liga e desliga quando quiser. Para a prevenção de abusos usamos o <strong>legítimo interesse</strong> (art. 7º, IX), limitado ao mínimo necessário.</p>
+
+    <h2>4. Com quem compartilhamos</h2>
+    <p>Não vendemos nem compartilhamos seus dados para publicidade. Para funcionar, o app usa estes serviços de terceiros:</p>
+    <ul>
+      <li><strong>OpenStreetMap</strong> — imagens do mapa (recebe seu IP ao carregar o mapa);</li>
+      <li><strong>Google Fonts</strong> — tipografia (recebe seu IP);</li>
+      <li><strong>VLibras (Gov.br)</strong> — tradução para Libras, só se você ativar;</li>
+      <li><strong>Provedor de hospedagem</strong> (Netlify ou servidor próprio) e, se configurado, <strong>Resend</strong> para enviar o código de confirmação de e-mail.</li>
+    </ul>
+
+    <h2>5. Seus direitos (art. 18 da LGPD)</h2>
+    <p>Você pode pedir acesso, correção ou exclusão dos seus dados. Para <strong>excluir a conta</strong> e tudo ligado a ela, abra <em>👤 Conta → 🗑️ Excluir minha conta e meus dados</em>. Para os demais pedidos, use o contato da seção 1.</p>
+
+    <h2>6. Segurança</h2>
+    <p>Senhas são guardadas só como hash com <em>salt</em>. Sessões expiram. O identificador do aparelho nunca é exibido a outros usuários. Também há limites contra força bruta e fraude de pontos.</p>
+
+    <a class="back" href="/">← Voltar para o mapa</a>
+  </main>
+</body>
+</html>

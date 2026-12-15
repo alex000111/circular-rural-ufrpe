@@ -22,6 +22,7 @@ import {
   computeBusSnapshot
 } from '../shared/geo-engine.js';
 import { routeInternalCampusLoop } from '../shared/internal-router.js';
+import { sha256Hex } from '../shared/pid.js';
 
 const STORAGE_KEYS = {
   PROFILE: 'circular_ufrpe:profile',
@@ -68,10 +69,25 @@ function getLocalActiveCtx(now = Date.now()) {
   };
 }
 
-function randomId(prefix) {
-  const bytes = new Uint8Array(6);
+function randomId(prefix, size = 6) {
+  const bytes = new Uint8Array(size);
   crypto.getRandomValues(bytes);
   return `${prefix}_${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Offline-only accounts never store the plain password in localStorage (salted SHA-256 instead).
+function hashLocalPassword(password, salt = randomId('s', 12)) {
+  return { pwSalt: salt, pwHash: sha256Hex(`${salt}:${password}`) };
+}
+
+function checkLocalPassword(acc, password) {
+  if (acc.pwHash) return sha256Hex(`${acc.pwSalt}:${password}`) === acc.pwHash;
+  if (typeof acc.password === 'string' && acc.password === password) {
+    Object.assign(acc, hashLocalPassword(password)); // migrate legacy plain-text entry
+    delete acc.password;
+    return true;
+  }
+  return false;
 }
 
 export function loadProfile() {
@@ -80,7 +96,7 @@ export function loadProfile() {
     if (raw && raw.deviceId) return raw;
   } catch { /* ignore */ }
   const created = {
-    deviceId: randomId('ufrpe'),
+    deviceId: randomId('ufrpe', 16), // 128-bit private device secret (never shown to other students)
     nickname: 'Estudante Rural',
     xp: 0,
     reports: 0
@@ -204,6 +220,9 @@ export class CircularSyncClient {
     this.pollTimer = null;
     this.localDemoTimer = null;
     this.localDemoS = 420;
+    this.viewShift = 'auto'; // per-viewer preview of the day/night route (never changes it for others)
+    this.staticCache = null; // route geometry, stops and catalog (server omits them while unchanged)
+    this.previewTimer = null;
     this.channel = typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel('circular-rural-ufrpe')
       : null;
@@ -215,6 +234,76 @@ export class CircularSyncClient {
         }
       };
     }
+  }
+
+  /** Single entry point for server snapshots: re-hydrates slim payloads and honours the shift preview. */
+  deliver(snap) {
+    if (!snap) return;
+    if (snap.slim) {
+      if (!this.staticCache || this.staticCache.version !== snap.route?.version) {
+        this.refreshFull();
+        return;
+      }
+      snap = {
+        ...snap,
+        route: { ...snap.route, polyline: this.staticCache.polyline },
+        allStops: this.staticCache.allStops,
+        rewardsCatalog: this.staticCache.rewardsCatalog
+      };
+    } else if (snap.route?.polyline) {
+      this.staticCache = {
+        version: snap.route.version,
+        polyline: snap.route.polyline,
+        allStops: snap.allStops,
+        rewardsCatalog: snap.rewardsCatalog
+      };
+    }
+    if (this.viewShift !== 'auto' && snap.schedule?.shift !== this.viewShift) {
+      this.schedulePreviewFetch();
+      return;
+    }
+    this.onSnapshot?.(snap);
+  }
+
+  stateUrl({ allowSlim = false } = {}) {
+    const params = new URLSearchParams();
+    if (this.viewShift !== 'auto') params.set('shift', this.viewShift);
+    if (allowSlim && this.staticCache?.version && this.viewShift === 'auto') params.set('since', this.staticCache.version);
+    const qs = params.toString();
+    return this.apiUrl(`/api/state${qs ? `?${qs}` : ''}`);
+  }
+
+  async refreshFull() {
+    try {
+      const resp = await fetch(this.stateUrl(), { cache: 'no-store' });
+      if (resp.ok) this.deliver(await resp.json());
+    } catch { /* next tick will retry */ }
+  }
+
+  schedulePreviewFetch() {
+    if (this.previewTimer) return;
+    this.previewTimer = setTimeout(() => {
+      this.previewTimer = null;
+      this.refreshFull();
+    }, 400);
+  }
+
+  /** Upgrades short legacy device IDs (48-bit) to 128-bit secrets, moving guest points along. */
+  async upgradeDeviceIdIfNeeded() {
+    const profile = loadProfile();
+    if (!profile.deviceId || profile.deviceId.length >= 30 || this.mode === 'local') return;
+    const next = randomId('ufrpe', 16);
+    try {
+      const resp = await fetch(this.apiUrl('/api/device/rotate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: profile.deviceId, newDeviceId: next })
+      });
+      if (resp.ok) {
+        profile.deviceId = next;
+        saveProfile(profile);
+      }
+    } catch { /* try again next launch */ }
   }
 
   setMode(mode) {
@@ -253,11 +342,12 @@ export class CircularSyncClient {
       return;
     }
     try {
-      const resp = await fetch(this.apiUrl('/api/state'), { cache: 'no-store' });
+      const resp = await fetch(this.stateUrl(), { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const snapshot = await resp.json();
-      this.onSnapshot?.(snapshot);
+      this.deliver(snapshot);
       this.startRealtimeOrPolling();
+      this.upgradeDeviceIdIfNeeded();
     } catch {
       this.setMode('local');
       this.emitLocalSnapshot();
@@ -273,7 +363,7 @@ export class CircularSyncClient {
           gotSse = true;
           this.setMode('live');
           try {
-            this.onSnapshot?.(JSON.parse(ev.data));
+            this.deliver(JSON.parse(ev.data));
           } catch { /* ignore */ }
         });
         es.onerror = () => {
@@ -307,10 +397,9 @@ export class CircularSyncClient {
     this.setMode('poll');
     const poll = async () => {
       try {
-        const resp = await fetch(this.apiUrl('/api/state'), { cache: 'no-store' });
+        const resp = await fetch(this.stateUrl({ allowSlim: true }), { cache: 'no-store' });
         if (!resp.ok) throw new Error('offline');
-        const snap = await resp.json();
-        this.onSnapshot?.(snap);
+        this.deliver(await resp.json());
       } catch {
         this.setMode('local');
         this.emitLocalSnapshot();
@@ -352,6 +441,13 @@ export class CircularSyncClient {
     const accountToken = loadAuthToken();
     const body = { deviceId: profile.deviceId, nickname: profile.nickname, accountToken: accountToken || undefined, ...payload };
 
+    // Day/night preview is personal: it only changes what THIS viewer sees.
+    if (endpoint === '/api/shift' && this.mode !== 'local') {
+      this.viewShift = ['auto', 'day', 'night'].includes(body.mode) ? body.mode : 'auto';
+      await this.refreshFull();
+      return { ok: true, mode: this.viewShift };
+    }
+
     if (this.mode !== 'local') {
       try {
         const resp = await fetch(this.apiUrl(endpoint), {
@@ -374,7 +470,7 @@ export class CircularSyncClient {
           if (endpoint !== '/api/onde') profile.reports = (profile.reports || 0) + 1;
           saveProfile(profile);
         }
-        if (data.snapshot) this.onSnapshot?.(data.snapshot);
+        if (data.snapshot) this.deliver(data.snapshot);
         return data;
       } catch {
         this.setMode('local');
@@ -443,7 +539,7 @@ export class CircularSyncClient {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Informe um e-mail válido.' };
       const nCheck = validateDisplayName(String(body.nickname || '').trim() || deriveInstitutionalName(email), { email });
       if (!nCheck.ok) return { ok: false, error: nCheck.error, suggestedName: nCheck.suggestedName || '' };
-      if (String(body.password || '').length < 6) return { ok: false, error: 'A senha precisa ter pelo menos 6 caracteres.' };
+      if (String(body.password || '').length < 8) return { ok: false, error: 'A senha precisa ter pelo menos 8 caracteres.' };
       if (raw.accounts[email]) return { ok: false, error: 'Este e-mail já está cadastrado.' };
       const isUfrpeEmail = /(@|\.)ufrpe\.br$/i.test(email);
       const welcomeBonus = 20;
@@ -453,7 +549,7 @@ export class CircularSyncClient {
         nickname: nCheck.value,
         course: String(body.course || '').slice(0, 48),
         isUfrpeEmail,
-        password: String(body.password),
+        ...hashLocalPassword(String(body.password)),
         xp: (profile.xp || 0) + welcomeBonus,
         pointsBalance: (profile.pointsBalance ?? profile.xp ?? 0) + welcomeBonus,
         reports: profile.reports || 0,
@@ -471,7 +567,7 @@ export class CircularSyncClient {
     if (endpoint === '/api/auth/login') {
       const email = String(body.email || '').trim().toLowerCase();
       const acc = raw.accounts[email];
-      if (!acc || acc.password !== String(body.password || '')) return { ok: false, error: 'E-mail ou senha incorretos.' };
+      if (!acc || !checkLocalPassword(acc, String(body.password || ''))) return { ok: false, error: 'E-mail ou senha incorretos.' };
       const token = randomId('tok');
       raw.sessions[token] = email;
       this.writeLocalRaw(raw);
@@ -488,6 +584,21 @@ export class CircularSyncClient {
       const email = body.accountToken ? raw.sessions[body.accountToken] : null;
       const acc = email ? raw.accounts[email] : null;
       return { ok: true, authenticated: Boolean(acc), account: localPublicAcc(acc), rewardsCatalog: REWARDS_CATALOG };
+    }
+
+    if (endpoint === '/api/account/delete') {
+      const email = body.accountToken ? raw.sessions[body.accountToken] : null;
+      const acc = email ? raw.accounts[email] : null;
+      if (!acc) return { ok: false, error: 'Entre na sua conta primeiro.' };
+      if (!checkLocalPassword(acc, String(body.password || ''))) return { ok: false, error: 'Senha incorreta.' };
+      delete raw.accounts[email];
+      for (const [tok, em] of Object.entries(raw.sessions)) if (em === email) delete raw.sessions[tok];
+      this.writeLocalRaw(raw);
+      return { ok: true, deleted: true };
+    }
+
+    if (endpoint === '/api/auth/verify' || endpoint === '/api/auth/resend') {
+      return { ok: false, error: 'A confirmação de e-mail precisa de conexão com o servidor.' };
     }
 
     if (endpoint === '/api/rewards/redeem') {

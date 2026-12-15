@@ -12,7 +12,8 @@ import {
   levelForXp,
   REWARDS_CATALOG,
   validateDisplayName,
-  deriveInstitutionalName
+  deriveInstitutionalName,
+  publicIdFor
 } from '../shared/geo-engine.js';
 import {
   CircularSyncClient,
@@ -258,6 +259,13 @@ const els = {
   btnPortalGoRewards: $('btnPortalGoRewards'),
   btnPortalReplayTour: $('btnPortalReplayTour'),
   btnLogout: $('btnLogout'),
+  verifyEmailBox: $('verifyEmailBox'),
+  verifyEmailTarget: $('verifyEmailTarget'),
+  verifyCodeInput: $('verifyCodeInput'),
+  btnResendCode: $('btnResendCode'),
+  deleteAccountBox: $('deleteAccountBox'),
+  deleteAccountForm: $('deleteAccountForm'),
+  deleteAccountPassword: $('deleteAccountPassword'),
   adminActiveBanner: $('adminActiveBanner'),
   adminUnlockBox: $('adminUnlockBox'),
   adminUnlockForm: $('adminUnlockForm'),
@@ -314,6 +322,7 @@ const sync = new CircularSyncClient({
       els.connBadge.classList.add('pill-connecting');
       els.connLabel.textContent = 'Conectando…';
     }
+    if (typeof renderAccountHeader === 'function' && els.btnDemo) renderAccountHeader();
   }
 });
 
@@ -343,6 +352,14 @@ function alertMeta(kind) {
     case 'sem_circular': return { icon: '⛔', title: 'Sem circular rodando' };
     default: return { icon: '✅', title: 'Operação normalizada' };
   }
+}
+
+// Reports in public snapshots carry only pseudonymous IDs (never the private device ID).
+const publicIdCache = new Map();
+function myPublicId(profile = loadProfile()) {
+  const id = profile?.deviceId || '';
+  if (!publicIdCache.has(id)) publicIdCache.set(id, publicIdFor(id));
+  return publicIdCache.get(id);
 }
 
 function escapeHtml(str) {
@@ -1140,9 +1157,9 @@ function renderHero() {
   const profile = loadProfile();
   if (bus.latestSighting) {
     const ls = bus.latestSighting;
-    const isAuthor = ls.deviceId === profile.deviceId;
-    const alreadyConf = (ls.confirmations || []).includes(profile.deviceId);
-    const alreadyDism = (ls.dismissals || []).includes(profile.deviceId);
+    const isAuthor = ls.authorId === myPublicId(profile);
+    const alreadyConf = (ls.confirmations || []).includes(myPublicId(profile));
+    const alreadyDism = (ls.dismissals || []).includes(myPublicId(profile));
 
     if (!isAuthor) {
       els.btnConfirmLatest.classList.remove('hidden');
@@ -1207,8 +1224,8 @@ function renderWazePrompt() {
   const ageSec = snapshot.bus.ageSec ?? 9999;
   const profile = loadProfile();
   const alreadyVoted =
-    (latest.confirmations || []).includes(profile.deviceId) ||
-    (latest.dismissals || []).includes(profile.deviceId);
+    (latest.confirmations || []).includes(myPublicId(profile)) ||
+    (latest.dismissals || []).includes(myPublicId(profile));
 
   if (ageSec > 12 * 60 || alreadyVoted || dismissedWazePrompts.has(latest.id)) {
     els.wazePromptCard.classList.add('hidden');
@@ -1233,7 +1250,7 @@ function renderWazePrompt() {
     return;
   }
 
-  const isAuthor = latest.deviceId === profile.deviceId;
+  const isAuthor = latest.authorId === myPublicId(profile);
   if (isAuthor && latest.status !== 'parado') {
     els.wazePromptCard.classList.add('hidden');
     return;
@@ -1379,8 +1396,8 @@ function renderFeed() {
       const s = item.data;
       const confCount = 1 + (s.confirmations || []).length;
       const dismCount = (s.dismissals || []).length;
-      const canConfirm = s.deviceId !== profile.deviceId && !(s.confirmations || []).includes(profile.deviceId);
-      const canDismiss = !(s.dismissals || []).includes(profile.deviceId);
+      const canConfirm = s.authorId !== myPublicId(profile) && !(s.confirmations || []).includes(myPublicId(profile));
+      const canDismiss = !(s.dismissals || []).includes(myPublicId(profile));
       const rampText = s.accessibility ? ` · ${rampAccessibilityLabel(s.accessibility)}` : '';
       return `
         <div class="feed-item">
@@ -1520,6 +1537,8 @@ function setAccountState(acc) {
 function renderAccountHeader() {
   const isAdmin = Boolean(currentAccount?.isAdmin);
   els.btnEditRoute.classList.toggle('hidden', !isAdmin);
+  // The shared simulator changes what EVERY student sees, so only admins get it (offline it stays local).
+  els.btnDemo.classList.toggle('hidden', !(isAdmin || sync.mode === 'local'));
   if (!isAdmin && isEditingRoute) {
     closeRouteEditor(true);
   }
@@ -1623,6 +1642,9 @@ function renderAccountPortal() {
     els.accBadgesRow.innerHTML = badges
       .map(b => `<span class="ufrpe-badge-chip">${escapeHtml(b)}</span>`)
       .join('');
+    const pending = Boolean(currentAccount.pendingVerification) && sync.mode !== 'local';
+    els.verifyEmailBox?.classList.toggle('hidden', !pending);
+    if (els.verifyEmailTarget) els.verifyEmailTarget.textContent = currentAccount.email;
   } else if (els.regNick && !els.regNick.value && profile.nickname && profile.nickname !== 'Estudante Rural') {
     els.regNick.value = profile.nickname;
   }
@@ -2219,8 +2241,15 @@ function bindEvents() {
       setAccountState(res.account);
       els.regPassword.value = '';
       renderProfile();
-      switchPortalTab('score');
-      toast(`🎓 Bem-vindo(a), ${res.account.nickname}! Você ganhou +${res.welcomeBonus || 20} pts de boas-vindas!`);
+      if (res.needsVerification) {
+        switchPortalTab('auth');
+        toast(res.verificationEmailSent === false && sync.mode !== 'local'
+          ? `🎓 Conta criada (+${res.welcomeBonus || 20} pts)! O envio de e-mail não está configurado neste servidor; peça o código à equipe.`
+          : `🎓 Bem-vindo(a), ${res.account.nickname}! +${res.welcomeBonus || 20} pts. Confira seu e-mail para confirmar a conta.`);
+      } else {
+        switchPortalTab('score');
+        toast(`🎓 Bem-vindo(a), ${res.account.nickname}! Você ganhou +${res.welcomeBonus || 20} pts de boas-vindas!`);
+      }
     } else {
       if (res.suggestedName) els.regNick.value = res.suggestedName;
       showAuthError(res.error || 'Não foi possível criar sua conta.');
@@ -2252,6 +2281,44 @@ function bindEvents() {
     setAccountState(null);
     switchPortalTab('auth');
     toast('Você saiu da conta. Pode continuar usando o mapa normalmente!');
+  });
+
+  els.verifyEmailBox?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const code = els.verifyCodeInput.value.replace(/\D/g, '');
+    if (code.length !== 6) {
+      toast('Digite os 6 dígitos do código.', 'assertive');
+      return;
+    }
+    const res = await sync.post('/api/auth/verify', { code });
+    if (res.ok && res.account) {
+      els.verifyCodeInput.value = '';
+      setAccountState(res.account);
+      renderProfile();
+      toast('✅ E-mail confirmado! Selo e vouchers liberados.');
+    } else {
+      toast(res.error || 'Código inválido.', 'assertive');
+    }
+  });
+
+  els.btnResendCode?.addEventListener('click', async () => {
+    const res = await sync.post('/api/auth/resend', {});
+    toast(res.ok ? '📧 Novo código enviado para seu e-mail.' : res.error || 'Não foi possível reenviar agora.', res.ok ? undefined : 'assertive');
+  });
+
+  els.deleteAccountForm?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const res = await sync.post('/api/account/delete', { password: els.deleteAccountPassword.value });
+    if (res.ok) {
+      els.deleteAccountPassword.value = '';
+      els.deleteAccountBox.open = false;
+      saveAuthToken('');
+      setAccountState(null);
+      switchPortalTab('auth');
+      toast('Sua conta e os dados ligados a ela foram excluídos.');
+    } else {
+      toast(res.error || 'Não foi possível excluir a conta.', 'assertive');
+    }
   });
 
   els.adminUnlockForm?.addEventListener('submit', async ev => {

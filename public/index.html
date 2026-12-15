@@ -15,14 +15,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/css/app.css?v=14" />
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="/css/app.css?v=15" />
 </head>
 <body>
   <!-- Quick Brand Splash Screen (respects reduced motion, dismisses automatically or on tap) -->
   <div id="ondeSplash" class="onde-splash" role="presentation" aria-hidden="true">
     <div class="onde-splash-frame">
-      <img src="/img/onde-hero-ufrpe.jpg" alt="" class="onde-splash-img" />
+      <picture><source srcset="/img/onde-hero-ufrpe.webp" type="image/webp" /><img src="/img/onde-hero-ufrpe.jpg" alt="" class="onde-splash-img" width="960" height="536" /></picture>
       <div class="onde-splash-bar"><span class="onde-splash-progress"></span></div>
     </div>
   </div>
@@ -347,7 +347,7 @@
 
           <div class="card how-card">
             <figure class="how-hero-figure">
-              <img src="/img/onde-hero-ufrpe.jpg" alt="Onde? — Circular UFRPE: micro-ônibus branco da UFRPE em frente ao prédio azul do campus com rota colaborativa" class="how-hero-img" loading="lazy" />
+              <picture><source srcset="/img/onde-hero-ufrpe.webp" type="image/webp" /><img src="/img/onde-hero-ufrpe.jpg" alt="Onde? — Circular UFRPE: micro-ônibus branco da UFRPE em frente ao prédio azul do campus com rota colaborativa" class="how-hero-img" loading="lazy" width="960" height="536" /></picture>
             </figure>
             <h3>🛡️ Como funciona sem Arduino?</h3>
             <ul>
@@ -588,10 +588,11 @@
               <input id="regCourse" type="text" maxlength="48" placeholder="Ex.: Ciência da Computação, Zootecnia, Pesca…" />
             </div>
             <div class="field-group">
-              <label for="regPassword">Senha (mínimo 6 caracteres)</label>
-              <input id="regPassword" type="password" required minlength="6" maxlength="64" placeholder="Crie uma senha" autocomplete="new-password" />
+              <label for="regPassword">Senha (mínimo 8 caracteres)</label>
+              <input id="regPassword" type="password" required minlength="8" maxlength="64" placeholder="Crie uma senha" autocomplete="new-password" />
             </div>
             <button type="submit" class="btn-submit">Criar conta e ganhar +20 pts</button>
+            <small class="muted-meta">Ao criar a conta você concorda com a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>. Enviaremos um código para confirmar seu e-mail.</small>
           </form>
 
           <form id="loginForm" class="auth-form hidden">
@@ -601,7 +602,7 @@
             </div>
             <div class="field-group">
               <label for="loginPassword">Senha</label>
-              <input id="loginPassword" type="password" required minlength="6" maxlength="64" placeholder="Sua senha" autocomplete="current-password" />
+              <input id="loginPassword" type="password" required minlength="1" maxlength="64" placeholder="Sua senha" autocomplete="current-password" />
             </div>
             <button type="submit" class="btn-submit">Entrar na minha conta</button>
           </form>
@@ -623,6 +624,17 @@
             <div id="accBadgesRow" class="account-badges-row"></div>
           </div>
 
+          <form id="verifyEmailBox" class="verify-email-box hidden" aria-labelledby="verifyEmailTitle">
+            <strong id="verifyEmailTitle">📧 Confirme seu e-mail</strong>
+            <p class="muted-meta">Enviamos um código de 6 dígitos para <span id="verifyEmailTarget"></span>. O selo 🎓 UFRPE e os vouchers de parceiros são liberados após a confirmação.</p>
+            <div class="nick-row">
+              <label for="verifyCodeInput" class="sr-only">Código de verificação</label>
+              <input id="verifyCodeInput" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required />
+              <button type="submit" class="btn-primary-sm">Confirmar</button>
+            </div>
+            <button id="btnResendCode" type="button" class="btn-chip">Reenviar código</button>
+          </form>
+
           <div class="a11y-footer-row">
             <button id="btnPortalGoRewards" class="btn-submit" type="button">🎁 Ir para Troca de Pontos</button>
           </div>
@@ -630,6 +642,18 @@
             <button id="btnPortalReplayTour" class="btn-chip" type="button">🧭 Rever Tour Guiado</button>
             <button id="btnLogout" class="btn-chip" type="button">🚪 Sair da conta</button>
           </div>
+
+          <details id="deleteAccountBox" class="admin-unlock-box danger-box">
+            <summary>🗑️ Excluir minha conta e meus dados</summary>
+            <form id="deleteAccountForm" class="admin-unlock-form">
+              <label for="deleteAccountPassword">Isso apaga para sempre sua conta, pontos, vouchers e relatos ligados a ela (LGPD, art. 18). Digite sua senha para confirmar:</label>
+              <div class="nick-row">
+                <input id="deleteAccountPassword" type="password" autocomplete="current-password" placeholder="Sua senha" />
+                <button type="submit" class="btn-danger-sm">Excluir definitivamente</button>
+              </div>
+            </form>
+          </details>
+          <p class="muted-meta"><a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a></p>
         </div>
 
         <!-- Always-available Administrator Access (works logged in OR logged out!) -->
@@ -740,7 +764,7 @@
       </div>
 
       <div class="menu-action-list">
-        <button id="btnDemo" class="menu-action-row" type="button" aria-pressed="false">
+        <button id="btnDemo" class="menu-action-row hidden" type="button" aria-pressed="false">
           <span class="menu-action-ico" aria-hidden="true">▶</span>
           <span class="menu-action-copy">
             <strong id="demoMenuTitle">Simular o Circular (modo teste)</strong>
@@ -771,6 +795,14 @@
             <small>Adicionar, arrastar ou ajustar pontos da rota interna</small>
           </span>
         </button>
+
+        <a class="menu-action-row" href="/privacidade.html" target="_blank" rel="noopener">
+          <span class="menu-action-ico" aria-hidden="true">🔒</span>
+          <span class="menu-action-copy">
+            <strong>Privacidade e seus dados (LGPD)</strong>
+            <small>O que coletamos, por quanto tempo e como excluir</small>
+          </span>
+        </a>
 
         <details id="serverConfigBox" class="admin-unlock-box" style="margin-top:4px;">
           <summary>🌐 Servidor ao vivo (para app Android / rede)</summary>
@@ -838,7 +870,7 @@
       setTimeout(dismiss, 2200);
     })();
   </script>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/js/app.js?v=14"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/js/app.js?v=15"></script>
 </body>
 </html>

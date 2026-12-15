@@ -10,14 +10,34 @@ android {
     applicationId = "br.ufrpe.onde.circular"
     minSdk = 24
     targetSdk = 35
-    versionCode = 1
-    versionName = "1.0.0"
+    // CI passes the GitHub run number so every published APK can be installed over the previous one.
+    versionCode = (System.getenv("ONDE_VERSION_CODE") ?: "1").toInt()
+    versionName = System.getenv("ONDE_VERSION_NAME") ?: "1.1.0"
+  }
+
+  // Release signing comes from environment variables (GitHub Actions secrets) — never from the repository.
+  val releaseKeystore = System.getenv("ONDE_KEYSTORE_PATH")?.let { file(it) }?.takeIf { it.exists() }
+  signingConfigs {
+    if (releaseKeystore != null) {
+      create("release") {
+        storeFile = releaseKeystore
+        storePassword = System.getenv("ONDE_KEYSTORE_PASSWORD")
+        keyAlias = System.getenv("ONDE_KEY_ALIAS")
+        keyPassword = System.getenv("ONDE_KEY_PASSWORD")
+      }
+    }
   }
 
   buildTypes {
+    debug {
+      // Debug builds may talk to a plain-HTTP server on the local Wi-Fi (e.g. http://192.168.0.10:3456).
+      manifestPlaceholders["usesCleartextTraffic"] = "true"
+    }
     release {
+      // Release builds only talk HTTPS.
+      manifestPlaceholders["usesCleartextTraffic"] = "false"
       isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
     }
   }
 

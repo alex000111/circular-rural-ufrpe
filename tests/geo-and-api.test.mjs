@@ -268,11 +268,21 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     const h = await fetch(`${base}/api/health`).then(r => r.json());
     assert.equal(h.ok, true);
 
+    // Changing the shift for EVERYONE is an admin action (students preview it locally via GET ?shift=)
+    const anonShift = await fetch(`${base}/api/shift`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'night' })
+    });
+    assert.equal(anonShift.status, 403);
+    const preview = await fetch(`${base}/api/state?shift=night`).then(r => r.json());
+    assert.equal(preview.schedule.shift, 'night');
+
     // Night shift (19h-22h30): 8 active stops (keeps Prefeitura!), Zootecnia & Pesca closed
     const nightRes = await fetch(`${base}/api/shift`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'night' })
+      body: JSON.stringify({ mode: 'night', adminKey: app.adminKey })
     }).then(r => r.json());
     assert.equal(nightRes.ok, true);
     assert.equal(nightRes.snapshot.schedule.shift, 'night');
@@ -284,7 +294,7 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     const dayRes = await fetch(`${base}/api/shift`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'day' })
+      body: JSON.stringify({ mode: 'day', adminKey: app.adminKey })
     }).then(r => r.json());
     assert.equal(dayRes.snapshot.schedule.shift, 'day');
     assert.equal(dayRes.snapshot.stops.length, 10);
@@ -413,7 +423,7 @@ test('Uber Kalman 1D smooths GPS jitter, computes ETA confidence ranges, and Waz
 
 test('Optional UFRPE student account migrates guest points, tracks Score, and redeems rewards with verifiable vouchers without lowering XP', async () => {
   const tmpFile = path.join(os.tmpdir(), `circular-ufrpe-auth-test-${Date.now()}.json`);
-  const app = createCircularServer({ dataFile: tmpFile, persistRouteFile: false, port: 0 });
+  const app = createCircularServer({ dataFile: tmpFile, port: 0, exposeDevCodes: true, logger: { log() {}, error() {} } });
   const addr = await app.start();
   const base = `http://127.0.0.1:${addr.port}`;
 
@@ -430,7 +440,7 @@ test('Optional UFRPE student account migrates guest points, tracks Score, and re
       body: JSON.stringify({ deviceId: 'dev_guest_ufrpe', nickname: 'Visitante', crowding: 'tranquilo' })
     });
 
-    // 2. Register @ufrpe.br account -> migrates 25 guest pts + 20 welcome bonus = 45 pts + institutional badge
+    // 2. Register @ufrpe.br account -> migrates 25 guest pts + 20 welcome bonus = 45 pts (badge only after e-mail check)
     const reg = await fetch(`${base}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -444,10 +454,26 @@ test('Optional UFRPE student account migrates guest points, tracks Score, and re
     }).then(r => r.json());
     assert.equal(reg.ok, true);
     assert.ok(reg.token);
-    assert.equal(reg.account.isUfrpeEmail, true);
+    assert.equal(reg.needsVerification, true);
+    assert.equal(reg.account.isUfrpeEmail, false, 'Unverified e-mail must NOT get the UFRPE seal');
+    assert.ok(!reg.account.badges.includes('🎓 UFRPE'));
     assert.equal(reg.account.xp, 45);
     assert.equal(reg.account.pointsBalance, 45);
-    assert.ok(reg.account.badges.includes('🎓 UFRPE'));
+
+    const wrongCode = await fetch(`${base}/api/auth/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: reg.token, code: reg.devCode === '000000' ? '111111' : '000000' })
+    });
+    assert.equal(wrongCode.status, 400);
+    const verified = await fetch(`${base}/api/auth/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountToken: reg.token, code: reg.devCode })
+    }).then(r => r.json());
+    assert.equal(verified.ok, true);
+    assert.equal(verified.account.isUfrpeEmail, true);
+    assert.ok(verified.account.badges.includes('🎓 UFRPE'));
 
     // 3. Wrong password rejected, valid login accepted
     const badLogin = await fetch(`${base}/api/auth/login`, {
