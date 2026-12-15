@@ -59,7 +59,7 @@ let selectedStatus = 'parado';
 let selectedCrowd = 'tranquilo';
 let selectedRamp = '';
 let selectedAlertKind = 'quebrou';
-let viewMode = 'map'; // 'map' | 'line'
+let _viewMode = 'map'; // 'map' | 'line' (kept for future view-specific logic)
 let lastAnnouncedSightingId = null;
 let lastApproachingAnnouncedAt = 0;
 
@@ -1873,7 +1873,7 @@ function setMyStop(stopId) {
 }
 
 function switchView(mode) {
-  viewMode = mode;
+  _viewMode = mode;
   els.viewMapBtn.classList.toggle('active', mode === 'map');
   els.viewLineBtn.classList.toggle('active', mode === 'line');
   els.viewMapBtn.setAttribute('aria-selected', String(mode === 'map'));

@@ -10,7 +10,6 @@ import {
 } from '../public/shared/ufrpe-route.js';
 import {
   prepareLoopRoute,
-  projectToRoute,
   pointAtDistance,
   recifeClock,
   partitionStopsByShift,

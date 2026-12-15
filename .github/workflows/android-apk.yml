@@ -10,8 +10,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
@@ -26,16 +26,20 @@ jobs:
       ONDE_VERSION_CODE: ${{ github.run_number }}
       HAS_KEYSTORE: ${{ secrets.ONDE_KEYSTORE_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
 
+      # The runner already ships an Android SDK; only accept licenses + platform-tools.
+      # (The action's default also installs the legacy 'tools' package, which Google removed → exit code 1.)
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Build Debug APK
         working-directory: android
