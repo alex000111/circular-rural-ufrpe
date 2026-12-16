@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1b2d4f" />
+  <meta name="robots" content="noindex" />
+  <title>Painel admin — Onde? UFRPE</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/tools.css" />
+</head>
+<body>
+  <header class="tool-header">
+    <div class="tool-header-inner">
+      <div>
+        <h1>🛡️ Painel admin · Onde? UFRPE</h1>
+        <small id="whoami">Carregando…</small>
+      </div>
+      <div>
+        <button id="btnRefresh" class="link" type="button">↻ Atualizar</button>
+        <a href="/">Voltar ao mapa</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="denied" class="card hidden">
+      <h2>Acesso restrito</h2>
+      <p class="muted">Entre no app com uma conta de administrador (👤 Conta) e abra este painel de novo pelo menu ☰.</p>
+      <a class="btn" href="/" style="display:inline-block;text-decoration:none;">Ir para o app</a>
+    </section>
+
+    <div id="panel" class="hidden">
+      <nav class="tabs" role="tablist" aria-label="Seções do painel">
+        <button role="tab" aria-selected="true" data-tab="overview">📊 Visão geral</button>
+        <button role="tab" aria-selected="false" data-tab="reports">🚩 Relatos</button>
+        <button role="tab" aria-selected="false" data-tab="partners">🤝 Parceiros</button>
+        <button role="tab" aria-selected="false" data-tab="vouchers">🎟️ Vouchers</button>
+        <button role="tab" aria-selected="false" data-tab="blocked">⛔ Bloqueios</button>
+      </nav>
+
+      <section data-panel="overview">
+        <div class="card"><h2>Agora</h2><div id="statsNow" class="stats"></div></div>
+        <div class="card">
+          <h2>Últimos 14 dias</h2>
+          <p class="muted">Contagens agregadas por dia (horário de Recife). "Aparelhos" = aparelhos diferentes que usaram o app.</p>
+          <div class="table-wrap"><table id="dailyTable"></table></div>
+        </div>
+        <div class="card"><h2>Top colaboradores</h2><div class="table-wrap"><table id="topTable"></table></div></div>
+      </section>
+
+      <section data-panel="reports" class="hidden">
+        <div class="card"><h2>Relatos ativos ("Vi o Circular")</h2><div id="sightingsList"></div></div>
+        <div class="card"><h2>Alertas ativos</h2><div id="alertsList"></div></div>
+      </section>
+
+      <section data-panel="partners" class="hidden">
+        <div class="card">
+          <h2>Novo parceiro</h2>
+          <form id="partnerForm">
+            <label for="partnerNameInput">Nome (aparece para o estudante quando o voucher é usado)</label>
+            <input id="partnerNameInput" type="text" maxlength="60" placeholder="Ex.: Cantina do CEGOE" required />
+            <fieldset style="border:0;padding:0;margin:12px 0 0;">
+              <legend style="font-weight:700;font-size:.85rem;">Vouchers que este parceiro pode validar</legend>
+              <div id="rewardChecks" class="checks"></div>
+            </fieldset>
+            <button class="btn" type="submit">Criar parceiro e gerar PIN</button>
+          </form>
+          <div id="newPin" class="hidden" aria-live="polite"></div>
+        </div>
+        <div class="card"><h2>Parceiros</h2><div id="partnersList"></div></div>
+      </section>
+
+      <section data-panel="vouchers" class="hidden">
+        <div class="card">
+          <h2>Vouchers emitidos</h2>
+          <label for="voucherFilter">Buscar por código ou estudante</label>
+          <input id="voucherFilter" type="text" placeholder="ONDE-UFRPE-… ou nome" />
+          <div class="table-wrap" style="margin-top:10px;"><table id="vouchersTable"></table></div>
+        </div>
+      </section>
+
+      <section data-panel="blocked" class="hidden">
+        <div class="card"><h2>Aparelhos bloqueados</h2><div id="blockedList"></div></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

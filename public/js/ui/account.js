@@ -30,6 +30,7 @@ export function setAccountState(acc) {
 export function renderAccountHeader() {
   const isAdmin = Boolean(S.currentAccount?.isAdmin);
   els.btnEditRoute.classList.toggle('hidden', !isAdmin);
+  els.lnkAdminPanel?.classList.toggle('hidden', !isAdmin || sync.mode === 'local');
   // The shared simulator changes what EVERY student sees, so only admins get it (offline it stays local).
   els.btnDemo.classList.toggle('hidden', !(isAdmin || sync.mode === 'local'));
   if (!isAdmin && S.isEditingRoute) {
@@ -219,11 +220,19 @@ export function renderAccountPortal() {
   } else {
     els.myVouchersList.innerHTML = redemptions.map(rd => {
       const dt = new Date(rd.redeemedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const usedAt = rd.usedAt ? new Date(rd.usedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      const status =
+        rd.status === 'usado'
+          ? `<span class="badge badge-history">✓ Usado ${usedAt}${rd.usedByName ? ` · ${escapeHtml(rd.usedByName)}` : ''}</span>`
+          : rd.status === 'voucher_emitido'
+            ? '<span class="badge badge-gps">Disponível · mostre o código ao parceiro</span>'
+            : '';
       return `
-        <div class="voucher-card">
+        <div class="voucher-card${rd.status === 'usado' ? ' voucher-used' : ''}">
           <div>
             <strong style="font-size:0.82rem;">${rd.icon} ${escapeHtml(rd.title)}</strong>
             <div class="muted-meta">${dt} · ${rd.cost} pts · ${escapeHtml(rd.tag || '')}</div>
+            ${status ? `<div style="margin-top:4px;">${status}</div>` : ''}
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="voucher-code">${escapeHtml(rd.code)}</span>

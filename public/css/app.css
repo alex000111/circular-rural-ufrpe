@@ -3305,3 +3305,7 @@ kbd {
 .danger-box .nick-row input { flex: 1 1 auto; min-width: 0; width: auto; }
 .verify-email-box .nick-row button,
 .danger-box .nick-row button { flex: 0 0 auto; }
+
+/* Used vouchers fade out in "Meus resgates" */
+.voucher-card.voucher-used { opacity: 0.7; }
+.voucher-card.voucher-used .voucher-code { text-decoration: line-through; }

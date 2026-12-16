@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1b2d4f" />
+  <meta name="robots" content="noindex" />
+  <title>Validar voucher — Parceiros Onde? UFRPE</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/tools.css" />
+</head>
+<body>
+  <header class="tool-header">
+    <div class="tool-header-inner">
+      <div>
+        <h1>☕ Validar voucher · Onde? UFRPE</h1>
+        <small id="partnerName">Área de parceiros</small>
+      </div>
+      <button id="btnLogout" class="link hidden" type="button">Sair deste aparelho</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="loginCard" class="card" aria-labelledby="loginTitle">
+      <h2 id="loginTitle">Entrar como parceiro</h2>
+      <p class="muted">Digite o PIN que a equipe do Onde? te entregou. Ele fica salvo neste aparelho.</p>
+      <form id="loginForm">
+        <label for="pinInput">PIN do parceiro</label>
+        <div class="row">
+          <input id="pinInput" type="password" class="code-input" autocomplete="off" placeholder="XXXXX-XXXXX" required />
+          <button class="btn" type="submit">Entrar</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="checkCard" class="card hidden" aria-labelledby="checkTitle">
+      <h2 id="checkTitle">Conferir código do estudante</h2>
+      <p class="muted" id="acceptsLine"></p>
+      <form id="checkForm">
+        <label for="codeInput">Código do voucher</label>
+        <div class="row code-row">
+          <span class="prefix" aria-hidden="true">ONDE-UFRPE-</span>
+          <input id="codeInput" type="text" class="code-input" inputmode="text" autocomplete="off" maxlength="24" placeholder="AB12-CD34" required aria-describedby="codeHelp" />
+          <button class="btn" type="submit">Verificar</button>
+        </div>
+        <small id="codeHelp" class="muted">O estudante encontra o código no app, em 👤 Conta → 🎁 Trocar Pontos → Meus resgates.</small>
+      </form>
+      <div id="result" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/js/parceiro.js"></script>
+</body>
+</html>
