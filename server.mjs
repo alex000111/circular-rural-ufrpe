@@ -47,7 +47,11 @@ export function createCircularServer({
   adminKey = process.env.ONDE_ADMIN_KEY || '',
   adminEmails = process.env.ONDE_ADMIN_EMAILS || '',
   port = Number(process.env.PORT || 3456),
-  trustProxy = process.env.ONDE_TRUST_PROXY === '1',
+  // Behind a platform proxy every request comes from the proxy's IP; read X-Forwarded-For instead.
+  // Auto-enabled on well-known hosts (Render, Railway, Fly.io, Heroku, Koyeb); ONDE_TRUST_PROXY=0/1 overrides.
+  trustProxy = process.env.ONDE_TRUST_PROXY
+    ? process.env.ONDE_TRUST_PROXY === '1'
+    : Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.FLY_APP_NAME || process.env.DYNO || process.env.KOYEB_SERVICE_NAME),
   mailer = createMailerFromEnv(),
   exposeDevCodes = false,
   logger = console,

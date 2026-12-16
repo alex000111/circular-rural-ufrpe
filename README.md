@@ -76,8 +76,9 @@ npm run lint  # ESLint
 | --- | --- |
 | `ONDE_ADMIN_KEY` | Chave de administrador (senão é gerada em `data/admin.key`) |
 | `ONDE_ADMIN_EMAILS` | E-mails que viram admin **depois de confirmados** (`a@ufrpe.br,b@ufrpe.br`) |
-| `RESEND_API_KEY` / `ONDE_MAIL_FROM` | Envio do código de confirmação de e-mail ([resend.com](https://resend.com)). Sem isso, o código só aparece no log do servidor |
-| `ONDE_TRUST_PROXY=1` | Use atrás de proxy/CDN (Render, Nginx) para ler o IP real em `X-Forwarded-For` |
+| `BREVO_API_KEY` / `ONDE_MAIL_FROM_EMAIL` / `ONDE_MAIL_FROM_NAME` | Envio do código de confirmação pelo [Brevo](https://www.brevo.com): grátis, 300 e-mails/dia, sem domínio próprio (só confirmar o remetente) |
+| `RESEND_API_KEY` / `ONDE_MAIL_FROM` | Alternativa: [Resend](https://resend.com), exige domínio próprio. Sem nenhuma das duas chaves, o código só aparece no log do servidor |
+| `ONDE_TRUST_PROXY` | `1` para ler o IP real em `X-Forwarded-For` atrás de proxy (Nginx etc.). Já liga sozinho no Render, Railway, Fly.io, Heroku e Koyeb |
 | `PORT` | Porta HTTP (padrão `3456`) |
 | `ONDE_STORAGE` | `auto` (padrão: SQLite se o Node tiver `node:sqlite`), `sqlite` ou `json` |
 

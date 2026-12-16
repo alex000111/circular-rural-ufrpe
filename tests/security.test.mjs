@@ -270,3 +270,27 @@ test('Netlify adapter: concurrent writes are never lost (ETag optimistic locking
   const demo = await handler(new Request('https://onde.netlify.app/api/demo', { method: 'POST', body: '{}' }), {});
   assert.equal(demo.status, 403);
 });
+
+test('mailer: Brevo is used when configured, with the expected request', async () => {
+  const { createMailerFromEnv } = await import('../lib/mailer.mjs');
+  assert.equal(createMailerFromEnv({}), null);
+  assert.equal(createMailerFromEnv({ BREVO_API_KEY: 'k' }), null, 'sender e-mail is required');
+  const mailer = createMailerFromEnv({ BREVO_API_KEY: 'xkeysib-test', ONDE_MAIL_FROM_EMAIL: 'remetente@ufrpe.br' });
+  assert.equal(mailer.provider, 'brevo');
+  const realFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('{"messageId":"x"}', { status: 201 });
+  };
+  try {
+    await mailer.send({ to: 'aluno@ufrpe.br', subject: 'Código', text: '123456' });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(captured.url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(captured.init.headers['api-key'], 'xkeysib-test');
+  const body = JSON.parse(captured.init.body);
+  assert.deepEqual(body.to, [{ email: 'aluno@ufrpe.br' }]);
+  assert.equal(body.sender.email, 'remetente@ufrpe.br');
+});
