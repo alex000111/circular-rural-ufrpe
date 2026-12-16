@@ -9,8 +9,35 @@ import { toast } from './helpers.js';
 import { getBeaconIntervalMs, openPostTripPrompt, renderProfile, updateBeaconPowerUI } from './render.js';
 import { S } from './state.js';
 import { setMyStop } from './tour.js';
+import { keepScreenOn, notifyNative, wakeLockSupported, isAndroidShell } from '../native.js';
+
+const KEEPALIVE_TEXT = isAndroidShell()
+  ? 'A tela fica ligada enquanto você transmite e aparece um aviso na barra de notificações. Mantenha o Onde? aberto: se você sair do app, a transmissão pausa.'
+  : wakeLockSupported()
+    ? 'A tela fica ligada enquanto você transmite. Mantenha esta página aberta: se o celular bloquear ou você trocar de app, a transmissão pausa.'
+    : 'Mantenha esta página aberta e a tela ligada: se o celular bloquear ou você trocar de app, a transmissão pausa.';
+
+let hiddenWhileBeaconAt = 0;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (S.beaconWatchId == null) return;
+    if (document.hidden) {
+      hiddenWhileBeaconAt = Date.now();
+      notifyNative('beacon:paused');
+    } else {
+      notifyNative('beacon:resumed');
+      if (hiddenWhileBeaconAt && Date.now() - hiddenWhileBeaconAt > 15_000) {
+        toast('📡 A transmissão ficou pausada enquanto o app estava fechado. Já voltou a enviar!');
+      }
+      hiddenWhileBeaconAt = 0;
+    }
+  });
+}
 
 // Voluntary GPS Beacon ("Estou no Circular") with Adaptive Battery Saver + Post-Trip 1-Tap Feedback
+// Lets the Android notification's "Parar" button stop the broadcast.
+if (typeof window !== 'undefined') window.ondeStopBeacon = () => stopBeacon();
+
 export function stopBeacon(silent = false) {
   const hadTrip = S.beaconStartedAt > 0;
   S.beaconStartedAt = 0;
@@ -19,6 +46,8 @@ export function stopBeacon(silent = false) {
     S.beaconWatchId = null;
   }
   els.beaconPanel.classList.add('hidden');
+  keepScreenOn(false);
+  notifyNative('beacon:stop');
   els.btnOnBoard.classList.remove('is-active');
   els.btnOnBoard.setAttribute('aria-pressed', 'false');
   sync.post('/api/beacon/stop', {});
@@ -59,6 +88,9 @@ export function startBeacon() {
   els.btnOnBoard.classList.add('is-active');
   els.btnOnBoard.setAttribute('aria-pressed', 'true');
   els.beaconMessage.textContent = 'Obtendo permissão de GPS para validar sua posição na rota do Circular…';
+  if (els.beaconKeepalive) els.beaconKeepalive.textContent = KEEPALIVE_TEXT;
+  keepScreenOn(true);
+  notifyNative('beacon:start');
   updateBeaconPowerUI();
 
   const useEco = S.beaconManualEco || S.batteryLow;

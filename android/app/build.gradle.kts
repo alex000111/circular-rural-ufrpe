@@ -12,7 +12,7 @@ android {
     targetSdk = 35
     // CI passes the GitHub run number so every published APK can be installed over the previous one.
     versionCode = (System.getenv("ONDE_VERSION_CODE") ?: "1").toInt()
-    versionName = System.getenv("ONDE_VERSION_NAME") ?: "1.1.0"
+    versionName = System.getenv("ONDE_VERSION_NAME") ?: "1.2.0"
   }
 
   // Release signing comes from environment variables (GitHub Actions secrets) — never from the repository.

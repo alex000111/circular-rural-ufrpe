@@ -37,6 +37,8 @@ if ('serviceWorker' in navigator && !isAndroidBundledOrigin()) {
   });
 }
 
+import { initInstallGuide } from './ui/install.js';
+
 // Boot
 applyTheme(loadTheme());
 applyA11yPrefs(getA11yPrefs());
@@ -49,6 +51,14 @@ renderAccountHeader();
 renderProfile();
 sync.connect();
 refreshAccountState();
+initInstallGuide({
+  isBusy: () =>
+    S.tourActive ||
+    !els.reportModal.classList.contains('hidden') ||
+    !els.a11yModal.classList.contains('hidden') ||
+    !els.accountModal.classList.contains('hidden') ||
+    !els.menuModal.classList.contains('hidden')
+});
 
 // Automatically launch the guided tour once on first installation/visit (right after brand splash clears)
 if (!loadTourDone()) {

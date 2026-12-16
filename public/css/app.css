@@ -3309,3 +3309,44 @@ kbd {
 /* Used vouchers fade out in "Meus resgates" */
 .voucher-card.voucher-used { opacity: 0.7; }
 .voucher-card.voucher-used .voucher-code { text-decoration: line-through; }
+
+.beacon-keepalive {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--amber-tint);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* "Install the app" bottom sheet (iPhone / Android Chrome) */
+.install-sheet {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 1200;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 18px 18px 14px;
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--ufrpe-gold);
+  box-shadow: 0 18px 40px rgba(16, 28, 51, 0.28);
+}
+.install-sheet h2 { margin: 0 32px 6px 0; font-size: 1.05rem; color: var(--ufrpe-navy); }
+.install-sheet p { margin: 0 0 8px; font-size: 0.88rem; line-height: 1.45; }
+.install-sheet ol { margin: 6px 0 8px; padding-left: 20px; font-size: 0.9rem; line-height: 1.55; }
+.install-sheet li { margin-bottom: 6px; }
+.install-sheet .ios-share-ico { vertical-align: -4px; color: #0a84ff; }
+.install-note { font-size: 0.8rem !important; color: var(--text-muted); }
+.install-x {
+  position: absolute; top: 10px; right: 10px; width: 36px; height: 36px;
+  border: 0; border-radius: 50%; background: var(--surface-soft); color: var(--text); font-size: 1rem; cursor: pointer;
+}
+.install-later { border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.85rem; text-decoration: underline; padding: 6px 0; cursor: pointer; }
+.btn-install { border: 0; border-radius: 12px; min-height: 46px; padding: 10px 18px; font: inherit; font-weight: 800; background: var(--ufrpe-navy); color: #fff; cursor: pointer; margin: 4px 0 6px; }
+.install-sheet button:focus-visible { outline: 3px solid var(--ufrpe-gold); outline-offset: 2px; }

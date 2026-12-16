@@ -264,6 +264,7 @@
             </div>
             <button id="btnStopBeacon" class="btn-danger-sm" type="button">Parar</button>
           </div>
+          <p id="beaconKeepalive" class="beacon-keepalive">📱 Mantenha o app aberto e a tela ligada enquanto estiver no Circular.</p>
           <div class="beacon-power-row">
             <span id="beaconPowerBadge" class="badge badge-eco">🔋 GPS adaptativo · 6s</span>
             <button id="btnBeaconEco" class="btn-chip" type="button" aria-pressed="false" title="Reduzir frequência de GPS para economizar bateria">🔋 Economia</button>
@@ -804,6 +805,14 @@
           </span>
         </a>
 
+        <button id="btnInstallGuide" class="menu-action-row" type="button">
+          <span class="menu-action-ico" aria-hidden="true">📲</span>
+          <span class="menu-action-copy">
+            <strong>Instalar no celular</strong>
+            <small>iPhone e Android: o Onde? na tela inicial, como um app</small>
+          </span>
+        </button>
+
         <a class="menu-action-row" href="/privacidade.html" target="_blank" rel="noopener">
           <span class="menu-action-ico" aria-hidden="true">🔒</span>
           <span class="menu-action-copy">
@@ -861,6 +870,12 @@
   </div>
 
   <!-- Toast Stack -->
+  <div id="installSheet" class="install-sheet hidden" role="dialog" aria-labelledby="installTitle" aria-modal="false">
+    <button class="install-close install-x" type="button" aria-label="Fechar">✕</button>
+    <div class="install-body"></div>
+    <button class="install-close install-later" type="button">Agora não</button>
+  </div>
+
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script>
