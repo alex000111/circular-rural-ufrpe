@@ -37,6 +37,7 @@
         <button role="tab" aria-selected="false" data-tab="partners">🤝 Parceiros</button>
         <button role="tab" aria-selected="false" data-tab="vouchers">🎟️ Vouchers</button>
         <button role="tab" aria-selected="false" data-tab="blocked">⛔ Bloqueios</button>
+        <button role="tab" aria-selected="false" data-tab="backups">💾 Backups</button>
       </nav>
 
       <section data-panel="overview">
@@ -82,6 +83,15 @@
 
       <section data-panel="blocked" class="hidden">
         <div class="card"><h2>Aparelhos bloqueados</h2><div id="blockedList"></div></div>
+      </section>
+
+      <section data-panel="backups" class="hidden">
+        <div class="card">
+          <h2>Backups</h2>
+          <p class="muted">Um backup automático por dia (guardados por 14 dias), mais os manuais. Cada backup tem contas, pontos, vouchers e parceiros. As sessões de login não entram. <strong>O arquivo baixado contém dados pessoais dos alunos: guarde com cuidado e não compartilhe.</strong></p>
+          <button id="btnBackupNow" class="btn" type="button">Fazer backup agora</button>
+          <div id="backupsList" style="margin-top:12px;"></div>
+        </div>
       </section>
     </div>
   </main>

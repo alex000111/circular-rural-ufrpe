@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever a file listed in SHELL_ASSETS changes name or query string.
-const CACHE_VERSION = 'v20';
+const CACHE_VERSION = 'v21';
 const CACHE_NAME = `onde-circular-ufrpe-${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   '/',

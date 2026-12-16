@@ -262,6 +262,7 @@ export class CircularSyncClient {
       this.schedulePreviewFetch();
       return;
     }
+    this.lastSnapshot = snap;
     this.onSnapshot?.(snap);
   }
 
@@ -322,10 +323,7 @@ export class CircularSyncClient {
       try { this.eventSource.close(); } catch { /* ignore */ }
       this.eventSource = null;
     }
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+    this.stopPolling();
   }
 
   async reconnect() {
@@ -392,20 +390,69 @@ export class CircularSyncClient {
     this.startPolling();
   }
 
+  /**
+   * How long to wait before the next poll (serverless hosts bill every request):
+   *  - live GPS / simulator → 8 s (the bus is really moving on the map)
+   *  - estimate from a recent report → 15 s
+   *  - no recent info, inside operating hours → 30 s
+   *  - outside operating hours → 2 min
+   * Errors back off up to 60 s. Hidden tabs don't poll at all (see visibility handler).
+   */
+  nextPollDelay(snap) {
+    if (this.pollFailures > 0) return Math.min(60_000, 8_000 * 2 ** (this.pollFailures - 1));
+    const source = snap?.bus?.source;
+    if (source === 'gps' || source === 'demo') return 8_000;
+    if (source === 'sighting') return 15_000;
+    if (snap?.clock && snap.clock.inOperatingWindow === false) return 120_000;
+    return 30_000;
+  }
+
   startPolling() {
-    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.stopPolling();
     this.setMode('poll');
+    this.pollFailures = this.pollFailures || 0;
+    const schedule = delay => {
+      this.stopPolling();
+      if (typeof document !== 'undefined' && document.hidden) return; // resumes on visibilitychange
+      this.pollTimer = setTimeout(poll, delay);
+    };
     const poll = async () => {
+      this.pollTimer = null;
       try {
         const resp = await fetch(this.stateUrl({ allowSlim: true }), { cache: 'no-store' });
         if (!resp.ok) throw new Error('offline');
-        this.deliver(await resp.json());
+        const snap = await resp.json();
+        this.pollFailures = 0;
+        if (this.mode !== 'poll') this.setMode('poll');
+        this.deliver(snap);
+        schedule(this.nextPollDelay(this.lastSnapshot || snap));
       } catch {
-        this.setMode('local');
-        this.emitLocalSnapshot();
+        this.pollFailures += 1;
+        if (this.pollFailures >= 2) {
+          this.setMode('local');
+          this.emitLocalSnapshot();
+        }
+        schedule(this.nextPollDelay(null));
       }
     };
-    this.pollTimer = setInterval(poll, 8000);
+    this.pollNow = () => {
+      this.stopPolling();
+      poll();
+    };
+    if (!this.visibilityHooked && typeof document !== 'undefined') {
+      this.visibilityHooked = true;
+      document.addEventListener('visibilitychange', () => {
+        if (this.mode !== 'poll' && this.mode !== 'local') return;
+        if (document.hidden) this.stopPolling();
+        else this.pollNow?.(); // fresh data the moment the student comes back
+      });
+    }
+    schedule(this.nextPollDelay(this.lastSnapshot));
+  }
+
+  stopPolling() {
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
   }
 
   readLocalRaw() {

@@ -311,3 +311,52 @@ test('mailer: a Brevo key pasted with surrounding dashboard text is cleaned up',
   }
   assert.equal(headers['api-key'], 'xkeysib-abc123-XYZ789');
 });
+
+test('Netlify read model: GET serves the small blob (CDN-cacheable) and stays in sync after writes', async () => {
+  const blobs = new Map(); // key -> { data, etag }
+  const reads = [];
+  const store = {
+    async getWithMetadata(key) {
+      reads.push(key);
+      const b = blobs.get(key);
+      return b ? { data: structuredClone(b.data), etag: b.etag } : null;
+    },
+    async setJSON(key, value, opts = {}) {
+      const cur = blobs.get(key);
+      if (opts.onlyIfNew && cur) return { modified: false };
+      if (opts.onlyIfMatch && opts.onlyIfMatch !== cur?.etag) return { modified: false };
+      const etag = crypto.randomBytes(6).toString('hex');
+      blobs.set(key, { data: structuredClone(value), etag });
+      return { modified: true, etag };
+    }
+  };
+  const handler = createNetlifyHandler({ getStore: async () => store });
+  const post = (deviceId, ip) =>
+    handler(new Request('https://onde.netlify.app/api/sighting', { method: 'POST', body: JSON.stringify({ deviceId, stopId: 'cegoe' }) }), { ip });
+
+  await Promise.all(Array.from({ length: 6 }, (_, i) => post(`ufrpe_readmodel_dev_${i}`, `10.2.0.${i}`)));
+  const rm = blobs.get('readmodel').data;
+  assert.equal(rm.data.sightings.length, 6, 'read model must contain every concurrent write');
+  assert.equal(rm.rev, blobs.get('state').data.rev);
+  assert.equal(rm.data.accounts, undefined, 'read model never carries accounts');
+  assert.equal(rm.data.sessions, undefined);
+
+  reads.length = 0;
+  const res = await handler(new Request('https://onde.netlify.app/api/state'), {});
+  const snap = await res.json();
+  assert.deepEqual(reads, ['readmodel'], 'polling must not load the full state');
+  assert.equal(snap.sightings.length, 6);
+  assert.match(res.headers.get('Netlify-CDN-Cache-Control'), /max-age=3/);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store', 'browsers never cache it');
+});
+
+test('adaptive polling: fast only while the bus is live, slow when idle or off-hours', async () => {
+  const { CircularSyncClient } = await import('../public/js/sync.js');
+  const delay = (snap, pollFailures = 0) => CircularSyncClient.prototype.nextPollDelay.call({ pollFailures }, snap);
+  assert.equal(delay({ bus: { source: 'gps' } }), 8_000);
+  assert.equal(delay({ bus: { source: 'sighting' } }), 15_000);
+  assert.equal(delay({ bus: { source: 'unknown' }, clock: { inOperatingWindow: true } }), 30_000);
+  assert.equal(delay({ bus: { source: 'unknown' }, clock: { inOperatingWindow: false } }), 120_000);
+  assert.equal(delay(null, 3), 32_000, 'errors back off');
+  assert.equal(delay(null, 10), 60_000);
+});

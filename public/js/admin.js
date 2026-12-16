@@ -208,6 +208,50 @@ function renderBlocked() {
   );
 }
 
+async function loadBackups() {
+  const res = await api('/api/admin/backups');
+  if (!res.ok) {
+    $('backupsList').innerHTML = `<p class="empty">${esc(res.error || 'Não foi possível listar os backups.')}</p>`;
+    return;
+  }
+  $('backupsList').innerHTML = res.backups.length
+    ? res.backups
+        .map(
+          b => `
+      <div class="item">
+        <div>
+          <strong>${fmt(b.createdAt)}</strong> <span class="pill">${esc(b.reason)}</span>
+          <div class="muted">${b.counts.accounts ?? 0} contas · ${b.counts.vouchers ?? 0} vouchers · ${b.counts.partners ?? 0} parceiros</div>
+        </div>
+        <div class="item-actions">
+          <button class="btn btn-sm btn-ghost" data-download="${esc(b.key)}">Baixar</button>
+          <button class="btn btn-sm btn-danger" data-restore="${esc(b.key)}">Restaurar</button>
+        </div>
+      </div>`
+        )
+        .join('')
+    : '<p class="empty">Nenhum backup ainda. O primeiro automático sai na próxima madrugada, ou clique em "Fazer backup agora".</p>';
+  document.querySelectorAll('[data-download]').forEach(btn =>
+    btn.addEventListener('click', async () => {
+      const r = await api('/api/admin/backup/download', { key: btn.dataset.download });
+      if (!r.ok) return toast(r.error || 'Erro ao baixar.');
+      const blob = new Blob([JSON.stringify(r.backup, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `onde-backup-${btn.dataset.download.replace('/', '-')}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    })
+  );
+  document.querySelectorAll('[data-restore]').forEach(btn =>
+    confirmButton(btn, 'Substituir os dados atuais?', async () => {
+      const r = await api('/api/admin/backup/restore', { key: btn.dataset.restore });
+      toast(r.ok ? 'Dados restaurados. Um backup do estado anterior foi guardado.' : r.error || 'Erro ao restaurar.');
+      load();
+    })
+  );
+}
+
 async function load() {
   const res = await api('/api/admin/overview');
   if (!res.ok) {
@@ -225,6 +269,7 @@ async function load() {
   renderPartners();
   renderVouchers();
   renderBlocked();
+  loadBackups();
 }
 
 // ── Events ───────────────────────────────────────────────────────────────────
@@ -236,6 +281,11 @@ document.querySelectorAll('[role=tab]').forEach(tab =>
 );
 
 $('btnRefresh').addEventListener('click', load);
+$('btnBackupNow').addEventListener('click', async () => {
+  const r = await api('/api/admin/backup/create');
+  toast(r.ok ? 'Backup criado.' : r.error || 'Erro ao criar backup.');
+  loadBackups();
+});
 $('voucherFilter').addEventListener('input', () => data && renderVouchers());
 
 $('partnerForm').addEventListener('submit', async ev => {
