@@ -87,8 +87,9 @@ async function handleRequest(req, context, getStore) {
     });
   }
   if (path === '/api/stream') {
-    // Serverless functions can't hold SSE connections; the app falls back to polling automatically.
-    return json({ error: 'SSE indisponível no modo serverless.' }, 501);
+    // Serverless functions can't hold SSE connections. HTTP 204 tells EventSource to stop reconnecting
+    // (no console error spam); the app then falls back to polling automatically.
+    return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': '*' } });
   }
 
   let body = {};
