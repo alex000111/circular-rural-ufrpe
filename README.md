@@ -19,6 +19,8 @@ Aplicação web instalável (**PWA**) e aplicativo **Android nativo (`.apk`)** d
   - Login 100% opcional (`scrypt` + *salt*), **confirmação de e-mail por código**, **pareamento automático de nome com e-mail `@ufrpe.br`** (selo 🎓 só após confirmar) e **filtro rigoroso anti-baixo-calão / anti-nomes esdrúxulos** (no navegador e no servidor).
   - Painel **⭐ Meu Score** (saldo gastável separado do XP vitalício) e loja **🎁 Trocar Pontos** com selos ativos na hora e **vouchers verificáveis (`ONDE-UFRPE-XXXX-XXXX`)** para parceiros/extensão na UFRPE.
 - **🛡️ Editor de Paradas, simulador e troca global de turno restritos a Administradores:** ocultos para alunos e protegidos no servidor com `403 Forbidden`. A chave local é gerada automaticamente em `data/admin.key` (fora do Git); em produção, configure `ONDE_ADMIN_KEY` e/ou `ONDE_ADMIN_EMAILS`.
+- **🎟️ Vouchers verificáveis por parceiros:** cada parceiro (cantina, copiadora, equipe do projeto) recebe um PIN e valida os códigos em `/parceiro.html`. O voucher é marcado como usado e não pode ser usado de novo; o aluno vê "Usado" no app.
+- **📊 Painel admin (`/admin.html`):** números de uso por dia, moderação de relatos e alertas, bloqueio de aparelhos, cadastro de parceiros (PIN mostrado uma única vez) e lista de vouchers.
 - **🔒 Segurança e privacidade (LGPD):** IDs de aparelho nunca aparecem para outros alunos (só um pseudônimo SHA-256), limites contra fraude de pontos (teto diário e votos amortecidos por rede), bloqueio de força bruta no login, sessões com validade de 30 dias guardadas só como hash, exclusão de conta pelo próprio app e [Política de Privacidade](public/privacidade.html).
 - **♿ Acessibilidade completa (WCAG 2.1 AA/AAA + eMAG):** tamanho do texto (`100%`–`150%`), Alto Contraste AAA, paleta Daltonismo (Okabe-Ito + `● ▲ ■`), Leitura Facilitada (*Atkinson Hyperlegible*), Botões Grandes, Reduzir Animações, leitura em voz alta (`Alt+O`), **VLibras (Gov.br)** e aviso de **rampa/elevador PCD**.
 
@@ -31,6 +33,7 @@ circular-ufrpe/
 ├── package.json                       # Scripts npm (o servidor Node continua sem dependências em runtime)
 ├── lib/core.mjs                       # ⭐ Núcleo único da API: regras, validação, anti-abuso (usado pelos 2 backends)
 ├── lib/mailer.mjs                     # Envio opcional do código de verificação (Resend via fetch)
+├── lib/backoffice.mjs                 # Parceiros/vouchers e moderação do painel admin
 ├── lib/storage.mjs                    # Persistência: SQLite embutido (node:sqlite) com fallback para JSON
 ├── server.mjs                         # Adaptador Node: HTTP + arquivos estáticos + SSE (/api/stream) + simulador
 ├── netlify.toml                       # Deploy serverless na Netlify
@@ -46,9 +49,10 @@ circular-ufrpe/
 │   ├── js/ui/                         # 12 módulos da interface (state, dom, map, render, account, tour, beacon, events…)
 │   ├── js/{sync.js, a11y.js}
 │   ├── privacidade.html               # Política de Privacidade (LGPD)
+│   ├── admin.html · parceiro.html     # Painel admin e validação de vouchers por parceiros
 │   ├── vendor/leaflet/                # Leaflet 1.9.4 local (funciona offline e no APK sem CDN)
 │   └── shared/{ufrpe-route.js, ufrpe-campus-roads.js, internal-router.js, geo-engine.js, pid.js}
-└── tests/                             # 25 testes: geo/ETA, API ponta a ponta, segurança e persistência
+└── tests/                             # 32 testes: geo/ETA, API ponta a ponta, segurança e persistência
 ```
 
 ---
@@ -66,7 +70,7 @@ Testes e lint (precisam de `npm install` uma vez):
 
 ```bash
 npm install
-npm test      # 25 testes
+npm test      # 32 testes
 npm run lint  # ESLint
 ```
 

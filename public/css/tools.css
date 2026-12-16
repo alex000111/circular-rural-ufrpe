@@ -1,0 +1,111 @@
+/* Shared styles for the back-office pages (admin.html, parceiro.html) — same tokens as the app. */
+:root {
+  --navy: #1b2d4f;
+  --navy-mid: #274478;
+  --gold: #f9b233;
+  --gold-dark: #946000;
+  --red: #b61823;
+  --red-tint: #fde8ea;
+  --green: #15803d;
+  --green-tint: #e7f6ec;
+  --bg: #f3f6fb;
+  --surface: #ffffff;
+  --surface-soft: #eaf0f8;
+  --border: #d0dced;
+  --text: #101c33;
+  --muted: #465775;
+  --radius: 16px;
+  --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 var(--font); color: var(--text); background: var(--bg); }
+.tool-header {
+  background: var(--navy);
+  color: #fff;
+  border-bottom: 4px solid var(--gold);
+  padding: 14px 16px;
+}
+.tool-header-inner { max-width: 960px; margin: 0 auto; display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.tool-header h1 { margin: 0; font-size: 1.1rem; font-weight: 800; }
+.tool-header small { opacity: 0.8; }
+.tool-header a, .tool-header button.link { color: #fff; font-weight: 600; background: none; border: 0; font: inherit; cursor: pointer; text-decoration: underline; padding: 6px; }
+main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+.card h2 { margin: 0 0 10px; font-size: 1rem; color: var(--navy); }
+.muted { color: var(--muted); font-size: 0.85rem; }
+label { display: block; font-weight: 700; font-size: 0.85rem; margin-bottom: 6px; }
+input[type=text], input[type=password], select {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  font: inherit;
+  background: #fff;
+  color: var(--text);
+}
+input:focus-visible, button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.row { display: flex; gap: 8px; align-items: stretch; }
+.row > input { flex: 1; min-width: 0; }
+.btn {
+  border: 0;
+  border-radius: 12px;
+  min-height: 46px;
+  padding: 10px 16px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  background: var(--navy);
+  color: #fff;
+  white-space: nowrap;
+}
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-gold { background: var(--gold); color: #1b2d4f; }
+.btn-danger { background: var(--red); }
+.btn-ghost { background: var(--surface-soft); color: var(--navy); }
+.btn-sm { min-height: 36px; padding: 6px 12px; font-size: 0.82rem; border-radius: 10px; }
+.code-input { font-family: var(--mono); letter-spacing: 0.08em; text-transform: uppercase; font-size: 1.15rem; }
+.prefix { display: flex; align-items: center; padding: 0 10px; font-family: var(--mono); font-weight: 700; color: var(--muted); background: var(--surface-soft); border-radius: 12px; }
+.result { border-radius: var(--radius); padding: 16px; margin-top: 14px; border: 2px solid var(--border); }
+.result-ok { border-color: var(--green); background: var(--green-tint); }
+.result-warn { border-color: var(--gold-dark); background: #fff4db; }
+.result-bad { border-color: var(--red); background: var(--red-tint); }
+.result h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.result dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 12px; font-size: 0.9rem; }
+.result dt { color: var(--muted); }
+.result dd { margin: 0; font-weight: 600; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.tabs button { border: 1.5px solid var(--border); background: var(--surface); color: var(--navy); border-radius: 999px; padding: 8px 14px; font: inherit; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
+.tabs button[aria-selected=true] { background: var(--navy); color: #fff; border-color: var(--navy); }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.stat { background: var(--surface-soft); border-radius: 12px; padding: 10px 12px; }
+.stat strong { display: block; font-size: 1.4rem; color: var(--navy); font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.78rem; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 700; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; }
+.item { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.item:last-child { border-bottom: 0; }
+.item-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: var(--surface-soft); color: var(--navy); }
+.pill-ok { background: var(--green-tint); color: var(--green); }
+.pill-used { background: #eceff3; color: #4b5563; }
+.pill-bad { background: var(--red-tint); color: var(--red); }
+.mono { font-family: var(--mono); font-size: 0.82rem; }
+.pin-box { font-family: var(--mono); font-size: 1.6rem; font-weight: 700; letter-spacing: 0.1em; background: #fff4db; border: 2px dashed var(--gold-dark); border-radius: 12px; padding: 12px; text-align: center; margin: 8px 0; }
+.checks { display: grid; gap: 6px; margin: 6px 0 12px; }
+.checks label { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.checks input { width: 20px; height: 20px; }
+.empty { color: var(--muted); font-size: 0.88rem; padding: 8px 0; }
+.hidden { display: none !important; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.2); max-width: calc(100% - 32px); }
+th.num { text-align: right; }
+/* Partner code entry: on phones, prefix + code share a line and the button goes full width below */
+@media (max-width: 520px) {
+  .row.code-row { flex-wrap: wrap; }
+  .row.code-row .btn { flex: 1 1 100%; }
+  .row.code-row .prefix { font-size: 0.85rem; padding: 0 8px; }
+}
