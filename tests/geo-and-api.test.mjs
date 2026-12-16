@@ -368,7 +368,7 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     assert.ok(fbRes.snapshot.historical.observedSamples >= 1);
   } finally {
     await app.stop();
-    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    for (const f of [tmpFile, ...['.db', '.db-wal', '.db-shm'].map(x => tmpFile.replace(/\.json$/, x))]) fs.rmSync(f, { force: true });
   }
 });
 
@@ -597,7 +597,7 @@ test('Optional UFRPE student account migrates guest points, tracks Score, and re
   } finally {
     await app.stop();
     const keyFile = path.join(path.dirname(tmpFile), 'admin.key');
-    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    for (const f of [tmpFile, ...['.db', '.db-wal', '.db-shm'].map(x => tmpFile.replace(/\.json$/, x))]) fs.rmSync(f, { force: true });
     if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
   }
 });

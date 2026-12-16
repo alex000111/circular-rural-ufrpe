@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever a file listed in SHELL_ASSETS changes name or query string.
-const CACHE_VERSION = 'v18';
+const CACHE_VERSION = 'v19';
 const CACHE_NAME = `onde-circular-ufrpe-${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   '/',
@@ -9,6 +9,18 @@ const SHELL_ASSETS = [
   '/js/app.js?v=15',
   '/js/sync.js',
   '/js/a11y.js',
+  '/js/ui/state.js',
+  '/js/ui/dom.js',
+  '/js/ui/context.js',
+  '/js/ui/helpers.js',
+  '/js/ui/map.js',
+  '/js/ui/route-editor.js',
+  '/js/ui/render.js',
+  '/js/ui/account.js',
+  '/js/ui/tour.js',
+  '/js/ui/beacon.js',
+  '/js/ui/actions.js',
+  '/js/ui/events.js',
   '/shared/ufrpe-route.js',
   '/shared/ufrpe-campus-roads.js',
   '/shared/internal-router.js',
