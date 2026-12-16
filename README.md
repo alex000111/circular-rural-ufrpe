@@ -31,6 +31,7 @@ circular-ufrpe/
 ├── package.json                       # Scripts npm (o servidor Node continua sem dependências em runtime)
 ├── lib/core.mjs                       # ⭐ Núcleo único da API: regras, validação, anti-abuso (usado pelos 2 backends)
 ├── lib/mailer.mjs                     # Envio opcional do código de verificação (Resend via fetch)
+├── lib/storage.mjs                    # Persistência: SQLite embutido (node:sqlite) com fallback para JSON
 ├── server.mjs                         # Adaptador Node: HTTP + arquivos estáticos + SSE (/api/stream) + simulador
 ├── netlify.toml                       # Deploy serverless na Netlify
 ├── netlify/functions/api.mjs          # Adaptador Netlify Functions + Blobs (escrita condicional por ETag)
@@ -41,18 +42,20 @@ circular-ufrpe/
 ├── public/                            # Frontend PWA completo (sincronizado automaticamente no APK)
 │   ├── index.html, manifest.webmanifest, sw.js
 │   ├── css/app.css
-│   ├── js/{app.js, sync.js, a11y.js}
+│   ├── js/app.js                      # Entrada: ordem de carga e boot
+│   ├── js/ui/                         # 12 módulos da interface (state, dom, map, render, account, tour, beacon, events…)
+│   ├── js/{sync.js, a11y.js}
 │   ├── privacidade.html               # Política de Privacidade (LGPD)
 │   ├── vendor/leaflet/                # Leaflet 1.9.4 local (funciona offline e no APK sem CDN)
 │   └── shared/{ufrpe-route.js, ufrpe-campus-roads.js, internal-router.js, geo-engine.js, pid.js}
-└── tests/                             # 21 testes: geo/ETA, API ponta a ponta e regressões de segurança
+└── tests/                             # 25 testes: geo/ETA, API ponta a ponta, segurança e persistência
 ```
 
 ---
 
 ## 🚀 Rodar localmente (Web + Testes)
 
-Requer **Node.js 20+**. O servidor roda sem `npm install`:
+Requer **Node.js 20+** (recomendado **22.13+** para o SQLite embutido). O servidor roda sem `npm install`:
 
 ```bash
 npm start
@@ -63,7 +66,7 @@ Testes e lint (precisam de `npm install` uma vez):
 
 ```bash
 npm install
-npm test      # 21 testes
+npm test      # 25 testes
 npm run lint  # ESLint
 ```
 
@@ -76,6 +79,17 @@ npm run lint  # ESLint
 | `RESEND_API_KEY` / `ONDE_MAIL_FROM` | Envio do código de confirmação de e-mail ([resend.com](https://resend.com)). Sem isso, o código só aparece no log do servidor |
 | `ONDE_TRUST_PROXY=1` | Use atrás de proxy/CDN (Render, Nginx) para ler o IP real em `X-Forwarded-For` |
 | `PORT` | Porta HTTP (padrão `3456`) |
+| `ONDE_STORAGE` | `auto` (padrão: SQLite se o Node tiver `node:sqlite`), `sqlite` ou `json` |
+
+### Onde ficam os dados
+
+Com **Node.js 22.13+** o servidor usa o SQLite embutido do Node, sem dependências, em `data/live-state.db`. As gravações são incrementais e transacionais (WAL). Se já existir um `data/live-state.json` antigo, ele é importado na primeira execução e renomeado para `live-state.migrated.json`. Para consultar:
+
+```bash
+sqlite3 data/live-state.db "select email, nickname, verified, xp from accounts order by xp desc limit 10"
+```
+
+Em Node 20 (sem `node:sqlite`) o servidor continua funcionando com o arquivo JSON.
 
 ### Acesso Administrador (editar paradas)
 - **Local:** copie a chave gerada em `data/admin.key` → abra **👤 Entrar → `🔐 Acesso Administrativo (equipe Onde?)`** → cole a chave e clique em **Entrar Admin**.

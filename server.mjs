@@ -6,13 +6,13 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pointAtDistance, validateBeaconFix } from './public/shared/geo-engine.js';
 import { createApiCore } from './lib/core.mjs';
 import { createMailerFromEnv } from './lib/mailer.mjs';
+import { openStorage } from './lib/storage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -51,6 +51,7 @@ export function createCircularServer({
   mailer = createMailerFromEnv(),
   exposeDevCodes = false,
   logger = console,
+  storageMode = process.env.ONDE_STORAGE || 'auto', // 'auto' (SQLite when available) | 'sqlite' | 'json'
   // Kept for backwards compatibility with older callers; route edits now live in the data file.
   persistRouteFile: _persistRouteFile,
   routeFile: _routeFile
@@ -75,27 +76,16 @@ export function createCircularServer({
 
   const serverAdminKey = resolveAdminKey();
   const core = createApiCore({ adminKey: serverAdminKey, adminEmails, mailer, exposeDevCodes, logger });
-  let state = core.migrateState(loadState(dataFile));
+  const storage = openStorage({ dataFile, mode: storageMode, logger });
+  let state = core.migrateState(storage.load());
   const sseClients = new Set();
 
-  // ── Persistence: debounced, asynchronous and atomic (never blocks the event loop per request) ──
+  // ── Persistence: debounced (≤ 4 saves/s), incremental on SQLite, atomic on JSON ──
   let saveTimer = null;
   let saving = Promise.resolve();
-  function loadState(file) {
-    try {
-      if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch (err) {
-      logger.error?.('[state] arquivo ilegível, iniciando vazio:', err.message);
-    }
-    return null;
-  }
   async function writeNow() {
-    if (!dataFile) return;
-    const tmp = `${dataFile}.${process.pid}.tmp`;
     try {
-      await fsp.mkdir(path.dirname(dataFile), { recursive: true });
-      await fsp.writeFile(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
-      await fsp.rename(tmp, dataFile);
+      await storage.save(state);
     } catch (err) {
       logger.error?.('[state] falha ao salvar:', err.message);
     }
@@ -400,6 +390,7 @@ export function createCircularServer({
     port,
     adminKey: serverAdminKey,
     getState: () => state,
+    storage,
     start: () => new Promise(resolve => server.listen(port, '0.0.0.0', () => resolve(server.address()))),
     stop: async () => {
       if (demoInterval) clearInterval(demoInterval);
@@ -408,6 +399,7 @@ export function createCircularServer({
       const closed = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections?.();
       await closed;
+      storage.close();
     }
   };
 }
@@ -420,6 +412,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`   Local:   http://localhost:${addr.port}`);
     console.log(`   API:     http://localhost:${addr.port}/api/state`);
     console.log(`   Stream:  http://localhost:${addr.port}/api/stream`);
+    console.log(`   Dados:   ${instance.storage.kind === 'sqlite' ? 'SQLite' : 'JSON'} em ${path.relative(process.cwd(), instance.storage.file) || instance.storage.file}`);
     console.log(`   Admin:   chave salva em data/admin.key (ou configure ONDE_ADMIN_KEY / ONDE_ADMIN_EMAILS)\n`);
   });
   const shutdown = () => instance.stop().finally(() => process.exit(0));

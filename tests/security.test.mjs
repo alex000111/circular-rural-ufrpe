@@ -34,7 +34,8 @@ async function withServer(fn, opts = {}) {
     await fn({ app, base, post, port: addr.port, dataFile });
   } finally {
     await app.stop();
-    for (const f of [dataFile, path.join(path.dirname(dataFile), 'admin.key')]) fs.rmSync(f, { force: true });
+    const dbBase = dataFile.replace(/\.json$/, '');
+    for (const f of [dataFile, `${dbBase}.db`, `${dbBase}.db-wal`, `${dbBase}.db-shm`]) fs.rmSync(f, { force: true });
   }
 }
 
