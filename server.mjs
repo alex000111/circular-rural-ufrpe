@@ -1,39 +1,23 @@
-// Zero-dependency realtime HTTP + SSE server for Circular Rural (UFRPE - Campus Dois Irmãos)
+// Zero-dependency realtime HTTP + SSE server for Onde? — Circular UFRPE (Campus Dois Irmãos)
 // Run with: node server.mjs (default http://localhost:3456)
+//
+// All API rules live in lib/core.mjs (shared with the Netlify Function). This file only handles
+// HTTP, static files, Server-Sent Events, the demo simulator loop and persistence to data/.
 
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import {
-  UFRPE_CAMPUS,
-  UFRPE_STOPS,
-  UFRPE_LOOP_POLYLINE,
-  UFRPE_NIGHT_POLYLINE
-} from './public/shared/ufrpe-route.js';
-import {
-  LIMITS,
-  XP_RULES,
-  REWARDS_CATALOG,
-  levelForXp,
-  validateDisplayName,
-  deriveInstitutionalName,
-  prepareLoopRoute,
-  pointAtDistance,
-  recifeClock,
-  getHistoricalSlotKey,
-  partitionStopsByShift,
-  validateBeaconFix,
-  computeBusSnapshot
-} from './public/shared/geo-engine.js';
-import { routeInternalCampusLoop } from './public/shared/internal-router.js';
+import { pointAtDistance, validateBeaconFix } from './public/shared/geo-engine.js';
+import { createApiCore } from './lib/core.mjs';
+import { createMailerFromEnv } from './lib/mailer.mjs';
+import { openStorage } from './lib/storage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'live-state.json');
-const ROUTE_MODULE_FILE = path.join(PUBLIC_DIR, 'shared', 'ufrpe-route.js');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -46,410 +30,132 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.ico': 'image/x-icon'
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8'
+};
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
+  'X-Frame-Options': 'SAMEORIGIN'
 };
 
 export function createCircularServer({
   dataFile = STATE_FILE,
-  routeFile = ROUTE_MODULE_FILE,
-  persistRouteFile = true,
   adminKey = process.env.ONDE_ADMIN_KEY || '',
   adminEmails = process.env.ONDE_ADMIN_EMAILS || '',
-  port = Number(process.env.PORT || 3456)
+  port = Number(process.env.PORT || 3456),
+  // Behind a platform proxy every request comes from the proxy's IP; read X-Forwarded-For instead.
+  // Auto-enabled on well-known hosts (Render, Railway, Fly.io, Heroku, Koyeb); ONDE_TRUST_PROXY=0/1 overrides.
+  trustProxy = process.env.ONDE_TRUST_PROXY
+    ? process.env.ONDE_TRUST_PROXY === '1'
+    : Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.FLY_APP_NAME || process.env.DYNO || process.env.KOYEB_SERVICE_NAME),
+  mailer = createMailerFromEnv(),
+  exposeDevCodes = false,
+  logger = console,
+  storageMode = process.env.ONDE_STORAGE || 'auto', // 'auto' (SQLite when available) | 'sqlite' | 'json'
+  // Kept for backwards compatibility with older callers; route edits now live in the data file.
+  persistRouteFile: _persistRouteFile,
+  routeFile: _routeFile
 } = {}) {
-  const adminEmailSet = new Set(
-    String(adminEmails || '')
-      .split(',')
-      .map(s => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-
   function resolveAdminKey() {
     if (adminKey && String(adminKey).trim()) return String(adminKey).trim();
-    if (!dataFile) return crypto.randomBytes(12).toString('hex');
+    if (!dataFile) return `ADMIN-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
     const keyFile = path.join(path.dirname(dataFile), 'admin.key');
     try {
       if (fs.existsSync(keyFile)) {
         const saved = fs.readFileSync(keyFile, 'utf8').trim();
-        if (saved.length >= 8) return saved;
+        if (saved.length >= 16) return saved;
       }
       fs.mkdirSync(path.dirname(keyFile), { recursive: true });
-      const generated = `ADMIN-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      const generated = `ADMIN-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
       fs.writeFileSync(keyFile, `${generated}\n`, { encoding: 'utf8', mode: 0o600 });
       return generated;
     } catch {
-      return `ADMIN-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      return `ADMIN-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
     }
   }
-  const serverAdminKey = resolveAdminKey();
-  let routeConfig = {
-    campus: { ...UFRPE_CAMPUS },
-    stops: UFRPE_STOPS.map(s => ({ ...s })),
-    dayPolyline: UFRPE_LOOP_POLYLINE.map(p => [...p]),
-    nightPolyline: (UFRPE_NIGHT_POLYLINE || UFRPE_LOOP_POLYLINE).map(p => [...p])
-  };
-  let preparedDay = prepareLoopRoute(routeConfig.dayPolyline, routeConfig.stops);
-  let nightPart = partitionStopsByShift(routeConfig.stops, 'night');
-  let preparedNight = prepareLoopRoute(routeConfig.nightPolyline, nightPart.activeStops);
-  let shiftMode = 'auto'; // 'auto' | 'day' | 'night'
-  const sseClients = new Set();
-  const rateBuckets = new Map();
 
-  let state = loadState(dataFile);
+  const serverAdminKey = resolveAdminKey();
+  const core = createApiCore({ adminKey: serverAdminKey, adminEmails, mailer, exposeDevCodes, logger });
+  const storage = openStorage({ dataFile, mode: storageMode, logger });
+  let state = core.migrateState(storage.load());
+  const sseClients = new Set();
+
+  // ── Persistence: debounced (≤ 4 saves/s), incremental on SQLite, atomic on JSON ──
+  let saveTimer = null;
+  let saving = Promise.resolve();
+  async function writeNow() {
+    try {
+      await storage.save(state);
+    } catch (err) {
+      logger.error?.('[state] falha ao salvar:', err.message);
+    }
+  }
+  function scheduleSave() {
+    if (!dataFile || saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      saving = saving.then(writeNow);
+    }, 250);
+  }
+  async function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      saving = saving.then(writeNow);
+    }
+    await saving;
+  }
+
+  // ── Realtime (SSE) ──
+  function broadcast() {
+    if (sseClients.size === 0) return;
+    const full = core.snapshot(state);
+    const fullPayload = `event: state\ndata: ${JSON.stringify(full)}\n\n`;
+    const slimPayload = `event: state\ndata: ${JSON.stringify(core.slimSnapshot(full))}\n\n`;
+    for (const client of sseClients) {
+      try {
+        // Static parts (route geometry, stops, catalog) are only re-sent when the route changes.
+        client.res.write(client.routeVersion === full.route.version ? slimPayload : fullPayload);
+        client.routeVersion = full.route.version;
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+
+  // ── Demo simulator (admin-only toggle) ──
   let demoInterval = null;
   let demoS = 0;
   let demoStopIndex = 0;
-  let demoPauseTicks = 0; // pauses at each stop so testers clearly see static "Parado (~10 min)" vs "Em movimento"!
-
-  function activeContext(now = Date.now(), forcedShift = null) {
-    const clock = recifeClock(now);
-    const shift = forcedShift === 'day' || forcedShift === 'night'
-      ? forcedShift
-      : shiftMode === 'day' || shiftMode === 'night'
-        ? shiftMode
-        : clock.autoShift;
-    const part = partitionStopsByShift(routeConfig.stops, shift);
-    const prepared = shift === 'night' ? preparedNight : preparedDay;
-    return { shift, prepared, closedStops: part.closedStops };
-  }
-
-  function slugStopId(name, idx, used) {
-    const base = String(name || `parada_${idx + 1}`)
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 24) || `parada_${idx + 1}`;
-    let id = base;
-    let n = 2;
-    while (used.has(id)) {
-      id = `${base}_${n++}`;
-    }
-    used.add(id);
-    return id;
-  }
-
-  function normalizeRouteStops(rawStops) {
-    if (!Array.isArray(rawStops) || rawStops.length < 2) {
-      throw new Error('Marque pelo menos 2 paradas no mapa.');
-    }
-    if (rawStops.length > 25) {
-      throw new Error('Limite máximo de 25 paradas no trajeto.');
-    }
-    const usedIds = new Set();
-    return rawStops.map((st, idx) => {
-      const lat = Number(st.lat);
-      const lng = Number(st.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-        throw new Error(`Coordenadas inválidas na parada ${idx + 1}.`);
-      }
-      const shortName = String(st.shortName || st.name || `Parada ${idx + 1}`).trim().slice(0, 42) || `Parada ${idx + 1}`;
-      const sector = String(st.sector || 'Campus Dois Irmãos · UFRPE').trim().slice(0, 80);
-      const longStop = Boolean(st.longStop);
-      const dayOnly = Boolean(st.dayOnly);
-      const dwellMin = Number.isFinite(Number(st.dwellMin))
-        ? Math.max(0.5, Math.min(10, Number(st.dwellMin)))
-        : longStop ? 2.5 : 1.3;
-      const existingId = String(st.id || '').trim().replace(/[^a-z0-9_-]/gi, '').toLowerCase();
-      const id = existingId && !usedIds.has(existingId)
-        ? (usedIds.add(existingId), existingId)
-        : slugStopId(shortName, idx, usedIds);
-      return {
-        id,
-        order: idx + 1,
-        shortName,
-        name: String(st.name || shortName).trim().slice(0, 72) || shortName,
-        sector,
-        lat: +lat.toFixed(6),
-        lng: +lng.toFixed(6),
-        dwellMin,
-        longStop,
-        dayOnly
-      };
-    });
-  }
-
-  function buildRoadPolyline(stops, { snapToRoads = true } = {}) {
-    if (!snapToRoads) {
-      const straight = [...stops.map(s => [s.lat, s.lng]), [stops[0].lat, stops[0].lng]];
-      return { polyline: straight, snapped: false };
-    }
-    // 100% internal UFRPE campus road graph (Transrural + internal lanes — NEVER exits onto Rua Manuel de Medeiros!)
-    return routeInternalCampusLoop(stops);
-  }
-
-  function writeRouteModule(cfg) {
-    if (!persistRouteFile || !routeFile) return;
-    const content = `// 100% internal UFRPE Campus Dois Irmãos (Transrural) route geometry — ZERO external Rua Manuel de Medeiros!\n` +
-      `// Customized via interactive map editor · Day: ${Math.round(cfg.campus.loopDistanceMeters)} m (${cfg.dayPolyline.length} pts) · Night: ${cfg.nightPolyline.length} pts\n\n` +
-      `export const UFRPE_CAMPUS = ${JSON.stringify(cfg.campus, null, 2)};\n\n` +
-      `export const UFRPE_STOPS = ${JSON.stringify(cfg.stops, null, 2)};\n\n` +
-      `export const UFRPE_LOOP_POLYLINE = ${JSON.stringify(cfg.dayPolyline)};\n\n` +
-      `export const UFRPE_NIGHT_POLYLINE = ${JSON.stringify(cfg.nightPolyline)};\n`;
-    const tmp = `${routeFile}.tmp`;
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, routeFile);
-  }
-
-  function emptyState() {
-    return {
-      sightings: [],
-      beacons: [],
-      ondePings: [],
-      alerts: [],
-      feedbacks: [],
-      history: {},
-      contributors: {},
-      accounts: {},
-      sessions: {},
-      demoActive: false
-    };
-  }
-
-  function loadState(file) {
-    try {
-      if (file && fs.existsSync(file)) {
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return { ...emptyState(), ...parsed };
-      }
-    } catch {
-      // Fall back to fresh state if file is unreadable
-    }
-    return emptyState();
-  }
-
-  function saveState() {
-    if (!dataFile) return;
-    try {
-      fs.mkdirSync(path.dirname(dataFile), { recursive: true });
-      const tmp = `${dataFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
-      fs.renameSync(tmp, dataFile);
-    } catch {
-      // Non-fatal on read-only FS
-    }
-  }
-
-  function pruneState(now = Date.now()) {
-    state.sightings = state.sightings.filter(s => now - s.ts <= LIMITS.SIGHTING_TTL_MS).slice(-80);
-    state.beacons = state.beacons.filter(b => now - b.lastTs <= LIMITS.BEACON_TTL_MS);
-    state.ondePings = state.ondePings.filter(p => now - p.ts <= LIMITS.ONDE_TTL_MS).slice(-100);
-    state.alerts = state.alerts.filter(a => now - a.ts <= LIMITS.ALERT_TTL_MS).slice(-40);
-    state.feedbacks = (state.feedbacks || []).filter(f => now - f.ts <= 35 * 60 * 1000).slice(-40);
-    if (!state.history || typeof state.history !== 'object') state.history = {};
-    if (!state.accounts || typeof state.accounts !== 'object') state.accounts = {};
-    if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
-  }
-
-  function normalizeEmail(raw) {
-    return String(raw || '').trim().toLowerCase().slice(0, 96);
-  }
-
-  function isValidEmail(email) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  }
-
-  function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-    const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
-    return { salt, hash };
-  }
-
-  function verifyPassword(password, salt, expectedHash) {
-    if (!salt || !expectedHash) return false;
-    const derived = crypto.scryptSync(String(password), salt, 32);
-    const expected = Buffer.from(expectedHash, 'hex');
-    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-  }
-
-  function findAccountByToken(token) {
-    if (!token || !state.sessions) return null;
-    const email = state.sessions[String(token).trim()];
-    if (!email) return null;
-    return state.accounts?.[email] || null;
-  }
-
-  function findAccountByDevice(deviceId) {
-    if (!deviceId || !state.accounts) return null;
-    return Object.values(state.accounts).find(a => Array.isArray(a.deviceIds) && a.deviceIds.includes(deviceId)) || null;
-  }
-
-  function syncAccountContributor(account) {
-    const existing = state.contributors[account.id] || {};
-    state.contributors[account.id] = {
-      ...existing,
-      deviceId: account.id,
-      nickname: account.nickname,
-      xp: account.xp || 0,
-      reports: account.reports || 0,
-      badges: account.badges || [],
-      isUfrpeEmail: Boolean(account.isUfrpeEmail),
-      lastSeen: Date.now()
-    };
-  }
-
-  function isAccountAdmin(account) {
-    if (!account) return false;
-    return account.role === 'admin' || adminEmailSet.has(String(account.email || '').toLowerCase());
-  }
-
-  function isValidAdminKey(rawKey) {
-    if (!rawKey || !serverAdminKey) return false;
-    const a = Buffer.from(String(rawKey).trim());
-    const b = Buffer.from(serverAdminKey);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  }
-
-  function publicAccountView(account) {
-    if (!account) return null;
-    const sorted = Object.values(state.contributors || {}).sort((a, b) => (b.xp || 0) - (a.xp || 0));
-    const rankIdx = sorted.findIndex(c => c.deviceId === account.id);
-    const isAdmin = isAccountAdmin(account);
-    return {
-      id: account.id,
-      email: account.email,
-      nickname: account.nickname,
-      course: account.course || '',
-      isUfrpeEmail: Boolean(account.isUfrpeEmail),
-      isAdmin,
-      role: isAdmin ? 'admin' : 'student',
-      xp: account.xp || 0,
-      pointsBalance: account.pointsBalance || 0,
-      reports: account.reports || 0,
-      badges: isAdmin && !(account.badges || []).includes('🛡️ Admin')
-        ? ['🛡️ Admin', ...(account.badges || [])]
-        : (account.badges || []),
-      redemptions: (account.redemptions || []).slice(0, 25),
-      level: levelForXp(account.xp || 0),
-      rank: rankIdx >= 0 ? rankIdx + 1 : null,
-      createdAt: account.createdAt
-    };
-  }
-
-  function recordHistorySample(now, { crowding = null, loopMin = null } = {}) {
-    const slotKey = getHistoricalSlotKey(recifeClock(now));
-    if (!state.history[slotKey]) {
-      state.history[slotKey] = {
-        crowding: { tranquilo: 0, enchendo: 0, lotado: 0 },
-        tripSamples: 0,
-        loopMinSum: 0
-      };
-    }
-    const slot = state.history[slotKey];
-    if (crowding && slot.crowding[crowding] != null) {
-      slot.crowding[crowding] += 1;
-    }
-    if (typeof loopMin === 'number' && loopMin >= 15 && loopMin <= 90) {
-      slot.tripSamples += 1;
-      slot.loopMinSum += Math.round(loopMin);
-    }
-  }
-
-  function recordTrustOutcome(authorDeviceId, authorNickname, outcome) {
-    if (!authorDeviceId) return;
-    const cur = state.contributors[authorDeviceId] || {
-      deviceId: authorDeviceId,
-      nickname: sanitizeNick(authorNickname),
-      xp: 0,
-      reports: 0,
-      confirmedCount: 0,
-      dismissedCount: 0
-    };
-    if (outcome === 'confirmed') cur.confirmedCount = (cur.confirmedCount || 0) + 1;
-    if (outcome === 'dismissed') cur.dismissedCount = (cur.dismissedCount || 0) + 1;
-    state.contributors[authorDeviceId] = cur;
-  }
-
-  function checkRateLimit(key, minGapMs = 2500) {
-    const now = Date.now();
-    const last = rateBuckets.get(key) || 0;
-    if (now - last < minGapMs) return false;
-    rateBuckets.set(key, now);
-    return true;
-  }
-
-  function sanitizeNick(raw, opts = {}) {
-    const cleaned = String(raw || '').trim().replace(/[<>"'`]/g, '').slice(0, 24);
-    if (!cleaned) return 'Estudante Rural';
-    const check = validateDisplayName(cleaned, opts);
-    return check.ok ? check.value : 'Estudante Rural';
-  }
-
-  function sanitizeDeviceId(raw) {
-    const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
-    return cleaned || `anon_${crypto.randomBytes(6).toString('hex')}`;
-  }
-
-  function awardXp(deviceId, nickname, action, accountToken = null) {
-    const delta = XP_RULES[action] || 0;
-    if (!delta) return 0;
-    const linked = findAccountByToken(accountToken) || findAccountByDevice(deviceId);
-    if (linked) {
-      linked.xp = (linked.xp || 0) + delta;
-      linked.pointsBalance = (linked.pointsBalance || 0) + delta;
-      if (action !== 'onde' && action !== 'whatsapp_share') linked.reports = (linked.reports || 0) + 1;
-      syncAccountContributor(linked);
-      return delta;
-    }
-    const cur = state.contributors[deviceId] || { deviceId, nickname: sanitizeNick(nickname), xp: 0, pointsBalance: 0, reports: 0 };
-    cur.nickname = sanitizeNick(nickname || cur.nickname);
-    cur.xp += delta;
-    cur.pointsBalance = (cur.pointsBalance || 0) + delta;
-    if (action !== 'onde' && action !== 'whatsapp_share') cur.reports += 1;
-    cur.lastSeen = Date.now();
-    state.contributors[deviceId] = cur;
-    return delta;
-  }
-
-  function getSnapshot(now = Date.now(), forcedShift = null) {
-    pruneState(now);
-    const ctx = activeContext(now, forcedShift);
-    return computeBusSnapshot(ctx.prepared, state, now, routeConfig.campus, {
-      shift: ctx.shift,
-      mode: forcedShift || shiftMode,
-      closedStops: ctx.closedStops,
-      allStops: routeConfig.stops
-    });
-  }
-
-  function broadcast(eventName = 'state') {
-    if (sseClients.size === 0) return;
-    const payload = `event: ${eventName}\ndata: ${JSON.stringify(getSnapshot())}\n\n`;
-    for (const res of sseClients) {
-      try {
-        res.write(payload);
-      } catch {
-        sseClients.delete(res);
-      }
-    }
-  }
+  let demoPauseTicks = 0;
 
   function stopDemo() {
-    if (demoInterval) {
-      clearInterval(demoInterval);
-      demoInterval = null;
-    }
+    if (demoInterval) clearInterval(demoInterval);
+    demoInterval = null;
     state.demoActive = false;
     state.beacons = state.beacons.filter(b => !b.demo);
-    saveState();
+    scheduleSave();
     broadcast();
   }
 
   function startDemo() {
     if (demoInterval) clearInterval(demoInterval);
     state.demoActive = true;
-    const initCtx = activeContext(Date.now());
+    const initCtx = core.activeContext(state, Date.now());
     demoStopIndex = Math.min(1, initCtx.prepared.stops.length - 1);
     demoS = initCtx.prepared.stops[demoStopIndex]?.s || 0;
-    demoPauseTicks = 4; // Start clearly parked at CEGOE (~12s dwell preview) before departing!
+    demoPauseTicks = 4;
 
     const tick = () => {
       const now = Date.now();
-      const ctx = activeContext(now);
+      const ctx = core.activeContext(state, now);
       const stops = ctx.prepared.stops;
       let isStopped = false;
       let dwellRemainingSec = 0;
-
       if (demoPauseTicks > 0) {
         isStopped = true;
         dwellRemainingSec = demoPauseTicks * 3;
@@ -457,34 +163,24 @@ export function createCircularServer({
       } else {
         const nextStopIdx = (demoStopIndex + 1) % stops.length;
         const targetS = stops[nextStopIdx].s;
-        const distToNext = ((targetS - demoS) % ctx.prepared.length + ctx.prepared.length) % ctx.prepared.length;
+        const len = ctx.prepared.length;
+        const distToNext = (((targetS - demoS) % len) + len) % len;
         if (distToNext <= 45) {
           demoS = targetS;
           demoStopIndex = nextStopIdx;
-          demoPauseTicks = 4; // Dwell at each stop (4 ticks × 3s = 12s accelerated representation of ~10-min wait)
+          demoPauseTicks = 4;
           isStopped = true;
           dwellRemainingSec = demoPauseTicks * 3;
         } else {
-          demoS = (demoS + 42) % ctx.prepared.length;
-          isStopped = false;
+          demoS = (demoS + 42) % len;
         }
       }
-
       const pt = pointAtDistance(ctx.prepared, demoS);
       const prev = state.beacons.find(b => b.deviceId === 'demo_sim_bus');
       const res = validateBeaconFix(
         ctx.prepared,
         prev,
-        {
-          deviceId: 'demo_sim_bus',
-          nickname: 'Simulador Piloto',
-          lat: pt.lat,
-          lng: pt.lng,
-          accuracy: 8,
-          demo: true,
-          isStopped,
-          dwellRemainingSec
-        },
+        { deviceId: 'demo_sim_bus', nickname: 'Simulador Piloto', lat: pt.lat, lng: pt.lng, accuracy: 8, demo: true, isStopped, dwellRemainingSec },
         [],
         now
       );
@@ -496,660 +192,138 @@ export function createCircularServer({
     };
     tick();
     demoInterval = setInterval(tick, 3000);
-    saveState();
+    scheduleSave();
   }
 
+  if (state.demoActive) startDemo();
+
+  // ── HTTP helpers ──
   function sendJson(res, code, obj) {
-    const body = JSON.stringify(obj);
     res.writeHead(code, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*'
+      'Access-Control-Allow-Origin': '*',
+      ...SECURITY_HEADERS
     });
-    res.end(body);
+    res.end(JSON.stringify(obj));
   }
 
   function readJsonBody(req) {
     return new Promise((resolve, reject) => {
       let data = '';
+      let tooLarge = false;
       req.on('data', chunk => {
+        if (tooLarge) return;
         data += chunk;
         if (data.length > 64 * 1024) {
-          reject(new Error('Payload too large'));
-          req.destroy();
+          tooLarge = true;
+          reject(Object.assign(new Error('Payload too large'), { status: 413 }));
         }
       });
       req.on('end', () => {
+        if (tooLarge) return;
         if (!data.trim()) return resolve({});
         try {
           resolve(JSON.parse(data));
         } catch {
-          reject(new Error('Invalid JSON'));
+          reject(Object.assign(new Error('JSON inválido'), { status: 400 }));
         }
       });
       req.on('error', reject);
     });
   }
 
-  async function handleApi(req, res, url) {
-    const now = Date.now();
+  function clientIp(req) {
+    if (trustProxy) {
+      const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      if (fwd) return fwd;
+    }
+    return req.socket?.remoteAddress || '';
+  }
 
+  async function handleApi(req, res, url) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '86400'
       });
       res.end();
       return;
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, service: 'circular-rural-ufrpe', now, clients: sseClients.size });
-    }
-
-    if (req.method === 'GET' && url.pathname === '/api/state') {
-      const qShift = url.searchParams.get('shift');
-      return sendJson(res, 200, getSnapshot(now, qShift === 'day' || qShift === 'night' ? qShift : null));
-    }
-
     if (req.method === 'GET' && url.pathname === '/api/stream') {
+      if (sseClients.size >= 2000) return sendJson(res, 503, { error: 'Servidor cheio, tente em instantes.' });
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: state\ndata: ${JSON.stringify(getSnapshot(now))}\n\n`);
-      sseClients.add(res);
+      const snap = core.snapshot(state);
+      res.write(`retry: 5000\nevent: state\ndata: ${JSON.stringify(snap)}\n\n`);
+      const client = { res, routeVersion: snap.route.version };
+      sseClients.add(client);
       const keepAlive = setInterval(() => {
-        try { res.write(': ping\n\n'); } catch { clearInterval(keepAlive); }
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(keepAlive);
+        }
       }, 20000);
       req.on('close', () => {
         clearInterval(keepAlive);
-        sseClients.delete(res);
+        sseClients.delete(client);
       });
       return;
     }
 
-    if (req.method !== 'POST') {
-      return sendJson(res, 405, { error: 'Método não permitido.' });
-    }
-
-    let body;
-    try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      return sendJson(res, 400, { error: err.message });
-    }
-
-    const deviceId = sanitizeDeviceId(body.deviceId);
-    const accountToken = typeof body.accountToken === 'string' ? body.accountToken.trim() : null;
-    const activeAccount = findAccountByToken(accountToken);
-    const nickname = activeAccount ? activeAccount.nickname : sanitizeNick(body.nickname);
-    pruneState(now);
-    const ctx = activeContext(now);
-    const prepared = ctx.prepared;
-
-    // 0a. Optional Student Account Registration (with @ufrpe.br pairing, strict name moderation & +20 pts bonus)
-    if (url.pathname === '/api/auth/register') {
-      const email = normalizeEmail(body.email);
-      const password = String(body.password || '');
-      const course = String(body.course || '').trim().replace(/[<>"'`]/g, '').slice(0, 48);
-
-      if (!isValidEmail(email)) {
-        return sendJson(res, 400, { error: 'Informe um e-mail válido (ex.: nome@ufrpe.br).' });
-      }
-      const rawNick = String(body.nickname || '').trim() || deriveInstitutionalName(email);
-      const nameCheck = validateDisplayName(rawNick, { email });
-      if (!nameCheck.ok) {
-        return sendJson(res, 400, { error: nameCheck.error, suggestedName: nameCheck.suggestedName || '' });
-      }
-      const nick = nameCheck.value;
-      if (password.length < 6) {
-        return sendJson(res, 400, { error: 'A senha precisa ter pelo menos 6 caracteres.' });
-      }
-      if (state.accounts[email]) {
-        return sendJson(res, 409, { error: 'Este e-mail já está cadastrado. Use a aba Entrar!' });
-      }
-
-      const { salt, hash } = hashPassword(password);
-      const isUfrpeEmail = /(@|\.)ufrpe\.br$/i.test(email);
-      const guest = state.contributors[deviceId];
-      const migratedXp = guest?.xp || 0;
-      const migratedReports = guest?.reports || 0;
-      const welcomeBonus = 20;
-
-      const account = {
-        id: `acc_${crypto.randomBytes(6).toString('hex')}`,
-        email,
-        nickname: nick,
-        course,
-        isUfrpeEmail,
-        role: adminEmailSet.has(email) ? 'admin' : 'student',
-        salt,
-        passwordHash: hash,
-        xp: migratedXp + welcomeBonus,
-        pointsBalance: (guest?.pointsBalance ?? migratedXp) + welcomeBonus,
-        reports: migratedReports,
-        badges: isUfrpeEmail ? ['🎓 UFRPE'] : [],
-        redemptions: [],
-        deviceIds: [deviceId],
-        createdAt: now
-      };
-      state.accounts[email] = account;
-      if (guest) delete state.contributors[deviceId];
-      syncAccountContributor(account);
-
-      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
-      state.sessions[token] = email;
-      saveState();
-      broadcast();
-      return sendJson(res, 200, {
-        ok: true,
-        token,
-        welcomeBonus,
-        account: publicAccountView(account),
-        snapshot: getSnapshot(now)
-      });
-    }
-
-    // 0b. Student Account Login
-    if (url.pathname === '/api/auth/login') {
-      const email = normalizeEmail(body.email);
-      const password = String(body.password || '');
-      const account = state.accounts[email];
-      if (!account || !verifyPassword(password, account.salt, account.passwordHash)) {
-        return sendJson(res, 401, { error: 'E-mail ou senha incorretos.' });
-      }
-      if (!account.deviceIds.includes(deviceId)) account.deviceIds.push(deviceId);
-      // Merge any unlinked guest points from this device into the account cleanly
-      const guest = state.contributors[deviceId];
-      if (guest && guest.xp > 0) {
-        account.xp += guest.xp;
-        account.pointsBalance += (guest.pointsBalance ?? guest.xp);
-        account.reports += (guest.reports || 0);
-        delete state.contributors[deviceId];
-        syncAccountContributor(account);
-      }
-      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
-      state.sessions[token] = email;
-      saveState();
-      broadcast();
-      return sendJson(res, 200, {
-        ok: true,
-        token,
-        account: publicAccountView(account),
-        snapshot: getSnapshot(now)
-      });
-    }
-
-    // 0c. Logout
-    if (url.pathname === '/api/auth/logout') {
-      if (accountToken && state.sessions[accountToken]) {
-        delete state.sessions[accountToken];
-        saveState();
-      }
-      return sendJson(res, 200, { ok: true });
-    }
-
-    // 0d. Fetch current student account & score dashboard
-    if (url.pathname === '/api/account/me') {
-      if (!activeAccount) {
-        return sendJson(res, 200, {
-          ok: true,
-          authenticated: false,
-          account: null,
-          rewardsCatalog: REWARDS_CATALOG
-        });
-      }
-      return sendJson(res, 200, {
-        ok: true,
-        authenticated: true,
-        account: publicAccountView(activeAccount),
-        rewardsCatalog: REWARDS_CATALOG
-      });
-    }
-
-    // 0e. Redeem points for community badge or verifiable UFRPE pilot voucher
-    if (url.pathname === '/api/rewards/redeem') {
-      if (!activeAccount) {
-        return sendJson(res, 401, { error: 'Entre ou crie sua conta grátis para resgatar recompensas.' });
-      }
-      const reward = REWARDS_CATALOG.find(r => r.id === body.rewardId);
-      if (!reward) return sendJson(res, 404, { error: 'Recompensa não encontrada.' });
-
-      const alreadyOwned = (activeAccount.redemptions || []).some(r => r.rewardId === reward.id);
-      if (!reward.repeatable && alreadyOwned) {
-        return sendJson(res, 400, { error: 'Você já desbloqueou esta recompensa no seu perfil!' });
-      }
-      if ((activeAccount.pointsBalance || 0) < reward.cost) {
-        const missing = reward.cost - (activeAccount.pointsBalance || 0);
-        return sendJson(res, 400, { error: `Faltam ${missing} pts para resgatar "${reward.title}".` });
-      }
-
-      activeAccount.pointsBalance -= reward.cost;
-      const code = `ONDE-UFRPE-${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-      const note = String(body.note || '').trim().replace(/[<>"'`]/g, '').slice(0, 140);
-      const redemption = {
-        id: `rd_${crypto.randomBytes(4).toString('hex')}`,
-        code,
-        rewardId: reward.id,
-        title: reward.title,
-        icon: reward.icon,
-        cost: reward.cost,
-        tag: reward.tag,
-        note,
-        redeemedAt: now,
-        status: reward.category === 'comunidade' ? 'ativo' : 'voucher_emitido'
-      };
-      activeAccount.redemptions = activeAccount.redemptions || [];
-      activeAccount.redemptions.unshift(redemption);
-
-      activeAccount.badges = activeAccount.badges || [];
-      if (reward.id === 'selo_transrural' && !activeAccount.badges.includes('🏅 Embaixador')) {
-        activeAccount.badges.push('🏅 Embaixador');
-      }
-      if (reward.id === 'moldura_ufrpe' && !activeAccount.badges.includes('✨ Ouro UFRPE')) {
-        activeAccount.badges.push('✨ Ouro UFRPE');
-      }
-      syncAccountContributor(activeAccount);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, {
-        ok: true,
-        redemption,
-        account: publicAccountView(activeAccount),
-        snapshot: getSnapshot(now)
-      });
-    }
-
-    // 0f. Promote logged-in team member OR log in directly as Administrator (works logged in OR logged out!)
-    if (url.pathname === '/api/admin/unlock' || url.pathname === '/api/admin/login') {
-      if (!checkRateLimit(`admin:${deviceId}`, 2500)) {
-        return sendJson(res, 429, { error: 'Aguarde alguns segundos antes de tentar novamente.' });
-      }
-      if (!isValidAdminKey(body.adminKey)) {
-        return sendJson(res, 403, { error: 'Chave de administrador inválida.' });
-      }
-
-      if (activeAccount) {
-        activeAccount.role = 'admin';
-        activeAccount.badges = activeAccount.badges || [];
-        if (!activeAccount.badges.includes('🛡️ Admin')) {
-          activeAccount.badges.unshift('🛡️ Admin');
-        }
-        syncAccountContributor(activeAccount);
-        saveState();
-        broadcast();
-        return sendJson(res, 200, {
-          ok: true,
-          token: accountToken,
-          account: publicAccountView(activeAccount),
-          snapshot: getSnapshot(now)
-        });
-      }
-
-      // Direct Admin session when logged out (no need to register a student account first!)
-      const adminEmail = 'admin@onde.ufrpe.br';
-      if (!state.accounts[adminEmail]) {
-        const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
-        state.accounts[adminEmail] = {
-          id: 'acc_admin_ufrpe',
-          email: adminEmail,
-          nickname: 'Equipe Admin UFRPE',
-          course: 'Coordenação · Onde? UFRPE',
-          isUfrpeEmail: true,
-          role: 'admin',
-          salt,
-          passwordHash: hash,
-          xp: 0,
-          pointsBalance: 0,
-          reports: 0,
-          badges: ['🛡️ Admin', '🎓 UFRPE'],
-          redemptions: [],
-          deviceIds: [deviceId],
-          createdAt: now
-        };
-      }
-      const adminAcc = state.accounts[adminEmail];
-      adminAcc.role = 'admin';
-      if (!adminAcc.deviceIds.includes(deviceId)) adminAcc.deviceIds.push(deviceId);
-      const token = `tok_${crypto.randomBytes(18).toString('hex')}`;
-      state.sessions[token] = adminEmail;
-      saveState();
-      broadcast();
-      return sendJson(res, 200, {
-        ok: true,
-        token,
-        account: publicAccountView(adminAcc),
-        snapshot: getSnapshot(now)
-      });
-    }
-
-    // 1. Report sighting ("Vi o Circular aqui!")
-    if (url.pathname === '/api/sighting') {
-      if (!checkRateLimit(`sight:${deviceId}`, 4000)) {
-        return sendJson(res, 429, { error: 'Aguarde alguns segundos antes de enviar outro avistamento.' });
-      }
-      const stop = prepared.stops.find(st => st.id === body.stopId);
-      if (!stop) return sendJson(res, 400, { error: 'Parada inválida.' });
-
-      const status = body.status === 'parado' ? 'parado' : 'passou';
-      const allowedCrowd = ['tranquilo', 'enchendo', 'lotado'];
-      const crowding = allowedCrowd.includes(body.crowding) ? body.crowding : null;
-      const allowedA11y = ['rampa_ok', 'rampa_indisponivel'];
-      const accessibility = allowedA11y.includes(body.accessibility) ? body.accessibility : null;
-      const note = String(body.note || '').trim().slice(0, 120);
-
-      const sighting = {
-        id: `sg_${crypto.randomBytes(5).toString('hex')}`,
-        stopId: stop.id,
-        stopName: stop.shortName,
-        status,
-        crowding,
-        accessibility,
-        note,
-        deviceId,
-        nickname,
-        ts: now,
-        confirmations: [],
-        dismissals: []
-      };
-      state.sightings.unshift(sighting);
-      if (crowding) recordHistorySample(now, { crowding });
-      const xpEarned = awardXp(deviceId, nickname, 'sighting', accountToken);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, { ok: true, sighting, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-    }
-
-    // 2. Peer confirmation ("👍 Ainda está lá / +1 Também vi!")
-    if (url.pathname === '/api/confirm') {
-      const target = state.sightings.find(s => s.id === body.sightingId);
-      if (!target) return sendJson(res, 404, { error: 'Relato não encontrado ou já expirou.' });
-      if (target.deviceId === deviceId) {
-        return sendJson(res, 400, { error: 'Você já enviou este relato; outros alunos podem confirmá-lo.' });
-      }
-      target.confirmations = target.confirmations || [];
-      target.dismissals = (target.dismissals || []).filter(id => id !== deviceId);
-      if (!target.confirmations.includes(deviceId)) {
-        target.confirmations.push(deviceId);
-        recordTrustOutcome(target.deviceId, target.nickname, 'confirmed');
-        const xpEarned = awardXp(deviceId, nickname, 'confirm', accountToken);
-        awardXp(target.deviceId, target.nickname, 'confirm');
-        saveState();
-        broadcast();
-        return sendJson(res, 200, { ok: true, confirmations: target.confirmations.length, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-      }
-      return sendJson(res, 200, { ok: true, confirmations: target.confirmations.length, xpEarned: 0, snapshot: getSnapshot(now) });
-    }
-
-    // 2b. Waze-style bilateral dismissal ("💨 Já saiu / Não está mais lá")
-    if (url.pathname === '/api/dismiss') {
-      const target = state.sightings.find(s => s.id === body.sightingId);
-      if (!target) return sendJson(res, 404, { error: 'Relato não encontrado ou já expirou.' });
-      target.dismissals = target.dismissals || [];
-      target.confirmations = (target.confirmations || []).filter(id => id !== deviceId);
-      if (!target.dismissals.includes(deviceId)) {
-        target.dismissals.push(deviceId);
-        // Only count toward author's silent trust score when a different peer contradicts an older/wrong report
-        if (target.deviceId !== deviceId && now - target.ts < 5 * 60 * 1000 && target.status !== 'parado') {
-          recordTrustOutcome(target.deviceId, target.nickname, 'dismissed');
-        } else if (target.deviceId !== deviceId && target.dismissals.length >= 2) {
-          recordTrustOutcome(target.deviceId, target.nickname, 'dismissed');
-        }
-        const xpEarned = awardXp(deviceId, nickname, 'dismiss', accountToken);
-        saveState();
-        broadcast();
-        return sendJson(res, 200, { ok: true, dismissals: target.dismissals.length, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-      }
-      return sendJson(res, 200, { ok: true, dismissals: target.dismissals.length, xpEarned: 0, snapshot: getSnapshot(now) });
-    }
-
-    // 2c. Google Maps-style 1-tap post-trip crowding & wheelchair ramp feedback
-    if (url.pathname === '/api/feedback') {
-      if (!checkRateLimit(`fb:${deviceId}`, 4000)) {
-        return sendJson(res, 429, { error: 'Feedback já registrado há instantes. Obrigado!' });
-      }
-      const allowedCrowd = ['tranquilo', 'enchendo', 'lotado'];
-      const crowding = allowedCrowd.includes(body.crowding) ? body.crowding : null;
-      const allowedA11y = ['rampa_ok', 'rampa_indisponivel'];
-      const accessibility = allowedA11y.includes(body.accessibility) ? body.accessibility : null;
-      if (!crowding && !accessibility) {
-        return sendJson(res, 400, { error: 'Selecione a lotação ou situação da rampa.' });
-      }
-      const feedback = {
-        id: `fb_${crypto.randomBytes(4).toString('hex')}`,
-        crowding,
-        accessibility,
-        deviceId,
-        nickname,
-        ts: now
-      };
-      state.feedbacks = state.feedbacks || [];
-      state.feedbacks.unshift(feedback);
-      if (crowding) recordHistorySample(now, { crowding });
-      const xpEarned = awardXp(deviceId, nickname, 'feedback', accountToken);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, { ok: true, feedback, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-    }
-
-    // 3. "Onde?" collaborative demand radar ping
-    if (url.pathname === '/api/onde') {
-      if (!checkRateLimit(`onde:${deviceId}`, 5000)) {
-        return sendJson(res, 429, { error: 'Seu pedido de "Onde?" já está ativo no radar!' });
-      }
-      const stop = prepared.stops.find(st => st.id === body.stopId) || prepared.stops[0];
-      // Replace previous ping from same device so one student doesn't inflate count
-      state.ondePings = state.ondePings.filter(p => p.deviceId !== deviceId);
-      state.ondePings.push({
-        id: `on_${crypto.randomBytes(4).toString('hex')}`,
-        stopId: stop.id,
-        stopName: stop.shortName,
-        deviceId,
-        nickname,
-        ts: now
-      });
-      const xpEarned = awardXp(deviceId, nickname, 'onde', accountToken);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, { ok: true, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-    }
-
-    // 4. Operational alert (breakdown, blocked road, no bus, normalized)
-    if (url.pathname === '/api/alert') {
-      if (!checkRateLimit(`alert:${deviceId}`, 5000)) {
-        return sendJson(res, 429, { error: 'Aguarde alguns segundos antes de enviar outro aviso.' });
-      }
-      const allowedKinds = ['quebrou', 'bloqueio', 'sem_circular', 'normalizou'];
-      if (!allowedKinds.includes(body.kind)) {
-        return sendJson(res, 400, { error: 'Tipo de alerta inválido.' });
-      }
-      const stop = prepared.stops.find(st => st.id === body.stopId) || null;
-      const alert = {
-        id: `al_${crypto.randomBytes(4).toString('hex')}`,
-        kind: body.kind,
-        stopId: stop?.id || null,
-        stopName: stop?.shortName || 'Campus Dois Irmãos',
-        note: String(body.note || '').trim().slice(0, 140),
-        deviceId,
-        nickname,
-        ts: now
-      };
-      state.alerts.unshift(alert);
-      const xpEarned = awardXp(deviceId, nickname, 'alert', accountToken);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, { ok: true, alert, xpEarned, account: publicAccountView(activeAccount), snapshot: getSnapshot(now) });
-    }
-
-    // 5. Voluntary GPS Beacon ("Estou no Circular")
-    if (url.pathname === '/api/beacon') {
-      const prev = state.beacons.find(b => b.deviceId === deviceId && !b.demo);
-      const others = state.beacons.filter(b => b.deviceId !== deviceId && !b.demo);
-      if (!prev && others.filter(b => b.status === 'verified').length >= LIMITS.MAX_BEACON_SLOTS) {
-        return sendJson(res, 200, {
-          ok: true,
-          accepted: false,
-          status: 'full',
-          message: `Já existem ${LIMITS.MAX_BEACON_SLOTS} estudantes transmitindo ao vivo! Você assume automaticamente se alguém descer.`,
-          snapshot: getSnapshot(now)
-        });
-      }
-
-      const result = validateBeaconFix(
-        prepared,
-        prev,
-        {
-          deviceId,
-          nickname,
-          lat: Number(body.lat),
-          lng: Number(body.lng),
-          accuracy: Number(body.accuracy || 25),
-          demo: false
-        },
-        others,
-        now
-      );
-
-      let xpEarned = 0;
-      if (result.accepted) {
-        state.beacons = state.beacons.filter(b => b.deviceId !== deviceId);
-        state.beacons.push(result.session);
-        if (result.status === 'verified') {
-          xpEarned = awardXp(deviceId, nickname, 'beacon_tick', accountToken);
-        }
-        saveState();
-        broadcast();
-      } else if (result.status === 'paused' || result.status === 'off_route') {
-        state.beacons = state.beacons.filter(b => b.deviceId !== deviceId);
-        saveState();
-        broadcast();
-      }
-
-      return sendJson(res, 200, {
-        ok: true,
-        accepted: result.accepted,
-        status: result.status,
-        message: result.message,
-        xpEarned,
-        snapshot: getSnapshot(now)
-      });
-    }
-
-    if (url.pathname === '/api/beacon/stop') {
-      state.beacons = state.beacons.filter(b => b.deviceId !== deviceId);
-      saveState();
-      broadcast();
-      return sendJson(res, 200, { ok: true, status: 'stopped', snapshot: getSnapshot(now) });
-    }
-
-    // 6. Toggle clearly labeled Pilot Demo Simulator
-    if (url.pathname === '/api/demo') {
-      const enable = body.enabled !== undefined ? Boolean(body.enabled) : !state.demoActive;
-      if (enable) startDemo();
-      else stopDemo();
-      return sendJson(res, 200, { ok: true, demoActive: state.demoActive, snapshot: getSnapshot(now) });
-    }
-
-    // 7. Switch shift view / preview ('auto' | 'day' | 'night')
-    if (url.pathname === '/api/shift') {
-      const mode = ['auto', 'day', 'night'].includes(body.mode) ? body.mode : 'auto';
-      shiftMode = mode;
-      demoS = 0;
-      broadcast();
-      return sendJson(res, 200, { ok: true, mode: shiftMode, snapshot: getSnapshot(now) });
-    }
-
-    // 8. Interactive Route & Stop Editor (ADMIN ONLY): preview 100% internal Transrural loop
-    if (url.pathname === '/api/route/preview') {
-      if (!isAccountAdmin(activeAccount) && !isValidAdminKey(body.adminKey)) {
-        return sendJson(res, 403, { error: 'Acesso restrito: apenas administradores podem editar as paradas oficiais.' });
-      }
+    let body = {};
+    if (req.method === 'POST') {
       try {
-        const stops = normalizeRouteStops(body.stops);
-        const { polyline, snapped } = buildRoadPolyline(stops, { snapToRoads: body.snapToRoads !== false });
-        const previewPrep = prepareLoopRoute(polyline, stops);
-        return sendJson(res, 200, {
-          ok: true,
-          snapped,
-          stops: previewPrep.stops,
-          polyline,
-          loopDistanceMeters: Math.round(previewPrep.length)
-        });
+        body = await readJsonBody(req);
       } catch (err) {
-        return sendJson(res, 400, { error: err.message });
+        return sendJson(res, err.status || 400, { error: err.message });
       }
     }
 
-    // 9. Interactive Route & Stop Editor (ADMIN ONLY): save official day + night internal loops permanently
-    if (url.pathname === '/api/route') {
-      if (!isAccountAdmin(activeAccount) && !isValidAdminKey(body.adminKey)) {
-        return sendJson(res, 403, { error: 'Acesso restrito: apenas administradores podem alterar a rota oficial.' });
-      }
-      try {
-        const stops = normalizeRouteStops(body.stops);
-        const snapToRoads = body.snapToRoads !== false;
-        const { polyline: dayPolyline, snapped } = buildRoadPolyline(stops, { snapToRoads });
-        const nextDayPrep = prepareLoopRoute(dayPolyline, stops);
+    const result = await core.handle(state, {
+      method: req.method,
+      path: url.pathname,
+      body,
+      ip: clientIp(req),
+      now: Date.now(),
+      query: url.searchParams
+    });
 
-        const nextNightPart = partitionStopsByShift(stops, 'night');
-        const { polyline: nightPolyline } = buildRoadPolyline(nextNightPart.activeStops, { snapToRoads });
-        const nextNightPrep = prepareLoopRoute(nightPolyline, nextNightPart.activeStops);
-
-        const loopMinutes = Number.isFinite(Number(body.typicalLoopMinutes))
-          ? Math.max(5, Math.min(90, Math.round(Number(body.typicalLoopMinutes))))
-          : Math.max(8, Math.min(45, Math.round(nextDayPrep.length / 170)));
-        const nightMinutes = Math.max(6, Math.round(loopMinutes * (nextNightPrep.length / Math.max(1, nextDayPrep.length))));
-
-        const nextCampus = {
-          ...routeConfig.campus,
-          loopDistanceMeters: Math.round(nextDayPrep.length),
-          typicalLoopMinutes: loopMinutes,
-          nightLoopMinutes: nightMinutes
-        };
-        routeConfig = { campus: nextCampus, stops, dayPolyline, nightPolyline };
-        preparedDay = nextDayPrep;
-        nightPart = nextNightPart;
-        preparedNight = nextNightPrep;
-        demoS = 0;
-
-        const validIds = new Set(stops.map(s => s.id));
-        state.sightings = state.sightings.filter(s => validIds.has(s.stopId));
-        state.ondePings = state.ondePings.filter(p => validIds.has(p.stopId));
-
-        writeRouteModule(routeConfig);
-        saveState();
-        broadcast();
-        return sendJson(res, 200, {
-          ok: true,
-          snapped,
-          persisted: persistRouteFile,
-          stopsCount: stops.length,
-          nightStopsCount: nextNightPart.activeStops.length,
-          loopDistanceMeters: Math.round(nextDayPrep.length),
-          nightLoopDistanceMeters: Math.round(nextNightPrep.length),
-          typicalLoopMinutes: loopMinutes,
-          nightLoopMinutes: nightMinutes,
-          snapshot: getSnapshot(now)
-        });
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message });
-      }
+    if (result.effect === 'demo:on') startDemo();
+    if (result.effect === 'demo:off') stopDemo();
+    if (result.effect?.startsWith('demo:') && result.data?.snapshot) {
+      result.data.snapshot = core.snapshot(state); // reflect the simulator immediately
+      result.data.demoActive = state.demoActive;
     }
-
-    return sendJson(res, 404, { error: 'Endpoint não encontrado.' });
+    if (result.mutated) {
+      scheduleSave();
+      if (result.status < 400) broadcast();
+    }
+    return sendJson(res, result.status, result.data);
   }
 
   function serveStatic(req, res, url) {
-    let relPath = decodeURIComponent(url.pathname);
-    if (relPath === '/') relPath = '/index.html';
-    const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-    const fullPath = path.join(PUBLIC_DIR, safePath);
-
-    if (!fullPath.startsWith(PUBLIC_DIR)) {
+    let relPath;
+    try {
+      relPath = decodeURIComponent(url.pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad request');
+      return;
+    }
+    if (relPath === '/' || relPath === '') relPath = '/index.html';
+    const fullPath = path.resolve(PUBLIC_DIR, `.${path.posix.normalize(relPath)}`);
+    const rel = path.relative(PUBLIC_DIR, fullPath);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || relPath.includes('\0')) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -1157,37 +331,46 @@ export function createCircularServer({
 
     fs.stat(fullPath, (err, stat) => {
       if (err || !stat.isFile()) {
-        // SPA fallback for client routes
-        const fallback = path.join(PUBLIC_DIR, 'index.html');
-        fs.readFile(fallback, (e2, content) => {
+        // SPA fallback only for navigation-like paths; missing assets get a real 404.
+        if (path.extname(relPath)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+          res.end('Not found');
+          return;
+        }
+        fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, content) => {
           if (e2) {
             res.writeHead(404);
             res.end('Not found');
             return;
           }
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
           res.end(content);
         });
         return;
       }
-
       const ext = path.extname(fullPath).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': ['.html', '.js', '.mjs', '.css', '.webmanifest'].includes(ext)
-          ? 'no-cache'
-          : 'public, max-age=3600'
+        'Cache-Control': ['.html', '.js', '.mjs', '.css', '.webmanifest'].includes(ext) ? 'no-cache' : 'public, max-age=86400',
+        ...SECURITY_HEADERS
       });
-      fs.createReadStream(fullPath).pipe(res);
+      fs.createReadStream(fullPath).on('error', () => res.destroy()).pipe(res);
     });
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      res.writeHead(400);
+      res.end('Bad request');
+      return;
+    }
     if (url.pathname.startsWith('/api/')) {
       handleApi(req, res, url).catch(err => {
-        console.error('[api error]', err);
-        sendJson(res, 500, { error: 'Erro interno no servidor.' });
+        logger.error?.('[api error]', err);
+        if (!res.headersSent) sendJson(res, 500, { error: 'Erro interno no servidor.' });
       });
       return;
     }
@@ -1197,7 +380,11 @@ export function createCircularServer({
   server.on('close', () => {
     if (demoInterval) clearInterval(demoInterval);
     for (const c of sseClients) {
-      try { c.end(); } catch { /* ignore */ }
+      try {
+        c.res.end();
+      } catch {
+        /* ignore */
+      }
     }
     sseClients.clear();
   });
@@ -1206,15 +393,18 @@ export function createCircularServer({
     server,
     port,
     adminKey: serverAdminKey,
-    start: () =>
-      new Promise(resolve => {
-        server.listen(port, '0.0.0.0', () => resolve(server.address()));
-      }),
-    stop: () =>
-      new Promise(resolve => {
-        stopDemo();
-        server.close(() => resolve());
-      })
+    getState: () => state,
+    storage,
+    start: () => new Promise(resolve => server.listen(port, '0.0.0.0', () => resolve(server.address()))),
+    stop: async () => {
+      if (demoInterval) clearInterval(demoInterval);
+      demoInterval = null;
+      await flushSave();
+      const closed = new Promise(resolve => server.close(() => resolve()));
+      server.closeAllConnections?.();
+      await closed;
+      storage.close();
+    }
   };
 }
 
@@ -1226,6 +416,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`   Local:   http://localhost:${addr.port}`);
     console.log(`   API:     http://localhost:${addr.port}/api/state`);
     console.log(`   Stream:  http://localhost:${addr.port}/api/stream`);
+    console.log(`   Dados:   ${instance.storage.kind === 'sqlite' ? 'SQLite' : 'JSON'} em ${path.relative(process.cwd(), instance.storage.file) || instance.storage.file}`);
     console.log(`   Admin:   chave salva em data/admin.key (ou configure ONDE_ADMIN_KEY / ONDE_ADMIN_EMAILS)\n`);
   });
+  const shutdown = () => instance.stop().finally(() => process.exit(0));
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }

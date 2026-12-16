@@ -3,6 +3,9 @@
 // Used identically on the Node/Netlify backend and the PWA offline fallback.
 
 import { UFRPE_CAMPUS, UFRPE_STOPS, UFRPE_LOOP_POLYLINE } from './ufrpe-route.js';
+import { publicIdFor } from './pid.js';
+
+export { publicIdFor };
 
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -17,7 +20,7 @@ export const LIMITS = {
   STOP_WAIT_STALL_MAX_MS: 12 * 60 * 1000, // Circular often waits ~10 min at each stop!
   DEFAULT_STOP_WAIT_MIN: 10,
   CONSENSUS_AGREE_M: 480,
-  MAX_BEACON_SLOTS: 3,
+  MAX_BEACON_SLOTS: 6,
   BEACON_TTL_MS: 55 * 1000,
   SIGHTING_TTL_MS: 35 * 60 * 1000,
   ONDE_TTL_MS: 12 * 60 * 1000,
@@ -386,6 +389,62 @@ export function computeTrustScore(contributor) {
   const dismissed = Math.max(0, Number(contributor.dismissedCount) || 0);
   const raw = (3 + confirmed * 1.25) / (3 + confirmed + dismissed * 1.45);
   return +Math.max(0.45, Math.min(1.35, raw)).toFixed(2);
+}
+
+/**
+ * Weight of a single peer vote. Devices the server has never seen count less (cheap throwaway IDs),
+ * so a handful of freshly invented IDs cannot outvote an established reporter.
+ */
+export function voterTrust(contributors, deviceId) {
+  const c = contributors?.[deviceId];
+  if (!c) return 0.6;
+  return computeTrustScore(c);
+}
+
+/**
+ * Sums vote weights with per-network damping: the first vote from a network (hashed IP) counts in full,
+ * extra votes from the same network count 0.25 each, capped at 1.5 per network. Campus Wi-Fi NAT still
+ * works for real students, but one person cycling device IDs on the same connection cannot flood a report.
+ */
+export function weightedVotes(ids = [], contributors = {}, voteNets = null) {
+  const perNet = new Map();
+  let total = 0;
+  for (const id of ids) {
+    const w = voterTrust(contributors, id);
+    const net = voteNets?.[id];
+    if (!net) {
+      total += w;
+      continue;
+    }
+    const used = perNet.get(net) || 0;
+    const add = used === 0 ? w : Math.min(w * 0.25, Math.max(0, 1.5 - used));
+    perNet.set(net, used + add);
+    total += add;
+  }
+  return total;
+}
+
+/** Public, privacy-safe view of a sighting (no raw device IDs or network hashes). */
+export function publicSighting(s) {
+  if (!s) return null;
+  const { deviceId, confirmations, dismissals, voteNets, paidNets, ipKey, ...rest } = s;
+  return {
+    ...rest,
+    authorId: publicIdFor(deviceId),
+    confirmations: (confirmations || []).map(publicIdFor),
+    dismissals: (dismissals || []).map(publicIdFor)
+  };
+}
+
+function publicOndePing(p) {
+  const { deviceId, ipKey, ...rest } = p;
+  return { ...rest, authorId: publicIdFor(deviceId) };
+}
+
+function publicAlert(a) {
+  if (!a) return null;
+  const { deviceId, ipKey, ...rest } = a;
+  return { ...rest, authorId: publicIdFor(deviceId) };
 }
 
 /**
@@ -782,18 +841,12 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
   const liveVerifiedPeers = otherActiveBeacons.filter(
     b => b.status === 'verified' && !b.demo && nowMs - b.lastTs <= LIMITS.BEACON_TTL_MS
   );
-  if (!demo && liveVerifiedPeers.length > 0) {
-    const agrees = liveVerifiedPeers.some(
-      peer => shortestLoopDelta(prepared.length, peer.s, effectiveS) <= LIMITS.CONSENSUS_AGREE_M
-    );
-    if (!agrees) {
-      return {
-        accepted: false,
-        status: 'disagree',
-        message: 'Outro colaborador verificado já está transmitindo o Circular em outro ponto do campus.'
-      };
-    }
-  }
+  // A disagreeing rider is NOT rejected anymore (otherwise one spoofer that verified first could lock out
+  // everyone actually on the bus). They simply don't get instant corroboration and must verify on their own;
+  // the snapshot then picks the largest, most trusted agreeing cluster as the bus position.
+  const agreeingPeers = liveVerifiedPeers.filter(
+    peer => shortestLoopDelta(prepared.length, peer.s, effectiveS) <= LIMITS.CONSENSUS_AGREE_M
+  );
 
   // Determine verification status
   let status = prevSession?.status === 'verified' ? 'verified' : 'checking';
@@ -804,8 +857,8 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
     (speedKmh >= LIMITS.MIN_VERIFY_SPEED_KMH || (prevSession?.fixes || 0) >= 2)
   ) {
     status = 'verified';
-  } else if (liveVerifiedPeers.length > 0) {
-    // Immediate corroboration with an already-verified rider on the same bus!
+  } else if (agreeingPeers.length > 0 && (prevSession?.fixes || 0) >= 1) {
+    // Corroboration with an already-verified rider on the same stretch (needs at least a 2nd fix)
     status = 'verified';
   }
 
@@ -889,6 +942,26 @@ export function estimateTravelMinutes(
  * Fuses live GPS beacons, crowdsourced sightings, peer confirmations, "Onde?" pings, and alerts
  * into one authoritative snapshot for the UI.
  */
+/**
+ * Chooses the bus position from verified riders: groups beacons that agree (within CONSENSUS_AGREE_M along
+ * the loop) and returns the member of the heaviest cluster (sum of trust, then number of fixes).
+ */
+export function pickPrimaryBeacon(prepared, beacons, trustOf = () => 1) {
+  let best = null;
+  for (const candidate of beacons) {
+    const cluster = beacons.filter(
+      b => shortestLoopDelta(prepared.length, b.s, candidate.s) <= LIMITS.CONSENSUS_AGREE_M
+    );
+    const weight = cluster.reduce((acc, b) => acc + trustOf(b.deviceId), 0);
+    const fixes = cluster.reduce((acc, b) => acc + (b.fixes || 0), 0);
+    const leader = cluster.reduce((a, b) => ((b.fixes || 0) > (a.fixes || 0) ? b : a), cluster[0]);
+    if (!best || weight > best.weight + 1e-9 || (Math.abs(weight - best.weight) < 1e-9 && fixes > best.fixes)) {
+      best = { weight, fixes, leader, size: cluster.length };
+    }
+  }
+  return { ...best.leader, clusterSize: best.size };
+}
+
 export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campusOverride = null, scheduleMeta = null) {
   const campus = campusOverride ? { ...UFRPE_CAMPUS, ...campusOverride } : UFRPE_CAMPUS;
   const clock = recifeClock(nowMs);
@@ -909,8 +982,8 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
 
   // Waze-style bilateral filtering: skip sightings strongly debunked/invalidated by peers
   const activeSightings = sightings.filter(s => {
-    const wConf = (s.confirmations || []).reduce((acc, id) => acc + trustOf(id), 0);
-    const wDism = (s.dismissals || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const wConf = weightedVotes(s.confirmations, contributors, s.voteNets);
+    const wDism = weightedVotes(s.dismissals, contributors, s.voteNets);
     const authorTrust = trustOf(s.deviceId);
     return wDism < wConf + 2 * authorTrust;
   });
@@ -959,7 +1032,7 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
 
   // Priority 1: Real verified student GPS beacon(s) (with Uber 1D Kalman smoothing)
   if (verifiedRealBeacons.length > 0) {
-    const primary = verifiedRealBeacons[0];
+    const primary = pickPrimaryBeacon(prepared, verifiedRealBeacons, trustOf);
     const pt = pointAtDistance(prepared, primary.s);
     const next = findNextStop(prepared, primary.s);
     const last = findLastStop(prepared, primary.s);
@@ -976,16 +1049,16 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       heading: pt.heading,
       speedKmh: primary.speedKmh || 0,
       kalmanActive: Boolean(primary.kalman),
-      confidence: Math.min(0.99, 0.92 + (verifiedRealBeacons.length - 1) * 0.03),
+      confidence: Math.min(0.99, 0.92 + (primary.clusterSize - 1) * 0.03),
       confidenceLabel: isStopped ? 'Ao vivo via GPS (parado no ponto)' : 'Ao vivo via GPS (Kalman suavizado)',
       ageSec: Math.max(0, Math.round((nowMs - primary.lastTs) / 1000)),
-      activeBeacons: verifiedRealBeacons.length,
+      activeBeacons: primary.clusterSize,
       lastStop: last.stop,
       nextStop: next.stop,
       nextStopDistM: next.distM,
       crowding,
       accessibility: busAccessibility,
-      latestSighting: activeSightings[0] || null
+      latestSighting: publicSighting(activeSightings[0])
     };
   }
   // Priority 2: Fresh crowdsourced student sighting ("Vi o Circular aqui!")
@@ -998,8 +1071,8 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
 
     const confirmations = (latest.confirmations || []).length;
     const dismissals = (latest.dismissals || []).length;
-    const weightedConf = (latest.confirmations || []).reduce((acc, id) => acc + trustOf(id), 0);
-    const weightedDism = (latest.dismissals || []).reduce((acc, id) => acc + trustOf(id), 0);
+    const weightedConf = weightedVotes(latest.confirmations, contributors, latest.voteNets);
+    const weightedDism = weightedVotes(latest.dismissals, contributors, latest.voteNets);
     const authorTrust = trustOf(latest.deviceId);
     const departedByPeers = latest.status === 'parado' && weightedDism >= 1 && weightedDism >= weightedConf;
 
@@ -1097,7 +1170,7 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       accessibility: busAccessibility || latest.accessibility,
       confirmations,
       dismissals,
-      latestSighting: latest
+      latestSighting: publicSighting(latest)
     };
   }
   // Priority 3: Pilot Demo simulator (alternates between moving and stationary dwell at stops)
@@ -1233,13 +1306,13 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     allStops,
     bus,
     stops: stopEtas,
-    activeAlert,
-    alerts: alerts.slice(0, 8),
-    sightings: activeSightings.slice(0, 12),
+    activeAlert: publicAlert(activeAlert),
+    alerts: alerts.slice(0, 8).map(publicAlert),
+    sightings: activeSightings.slice(0, 12).map(publicSighting),
     onde: {
       totalWaiting,
       byStop: waitingByStop,
-      recent: ondePings.slice(-8).reverse()
+      recent: ondePings.slice(-8).reverse().map(publicOndePing)
     },
     leaderboard,
     rewardsCatalog: REWARDS_CATALOG,
