@@ -294,3 +294,20 @@ test('mailer: Brevo is used when configured, with the expected request', async (
   assert.deepEqual(body.to, [{ email: 'aluno@ufrpe.br' }]);
   assert.equal(body.sender.email, 'remetente@ufrpe.br');
 });
+
+test('mailer: a Brevo key pasted with surrounding dashboard text is cleaned up', async () => {
+  const { createMailerFromEnv } = await import('../lib/mailer.mjs');
+  const mailer = createMailerFromEnv({ BREVO_API_KEY: 'Chave API → xkeysib-abc123-XYZ789 copiar para envio', ONDE_MAIL_FROM_EMAIL: 'a@b.com' }, { error() {} });
+  const realFetch = globalThis.fetch;
+  let headers;
+  globalThis.fetch = async (_url, init) => {
+    headers = init.headers;
+    return new Response('{}', { status: 201 });
+  };
+  try {
+    await mailer.send({ to: 'x@ufrpe.br', subject: 's', text: 't' });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(headers['api-key'], 'xkeysib-abc123-XYZ789');
+});
