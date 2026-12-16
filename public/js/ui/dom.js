@@ -35,6 +35,7 @@ export const els = {
   viewMapBtn: $('viewMapBtn'),
   viewLineBtn: $('viewLineBtn'),
   btnEditRoute: $('btnEditRoute'),
+  beaconKeepalive: $('beaconKeepalive'),
   lnkAdminPanel: $('lnkAdminPanel'),
   shiftBar: $('shiftBar'),
   shiftLabel: $('shiftLabel'),

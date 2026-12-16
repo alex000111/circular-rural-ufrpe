@@ -160,13 +160,17 @@ export function normalizeServerUrl(raw) {
   return s;
 }
 
+export const DEFAULT_LIVE_SERVER = 'https://onde-ufrpe.netlify.app';
+
 export function loadServerUrl() {
   try {
     const saved = normalizeServerUrl(localStorage.getItem(STORAGE_KEYS.SERVER_URL) || '');
     if (saved) return saved;
   } catch { /* ignore */ }
   const injected = normalizeServerUrl(typeof window !== 'undefined' ? window.ONDE_CONFIG?.apiBaseUrl : '');
-  return injected || '';
+  if (injected) return injected;
+  // The Android app's offline copy talks to the official server unless the student picked another one.
+  return isAndroidBundledOrigin() ? DEFAULT_LIVE_SERVER : '';
 }
 
 export function saveServerUrl(raw) {

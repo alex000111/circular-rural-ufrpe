@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">Onde? UFRPE</string>
+    <!-- Official site loaded by the app (the APK's bundled copy is only used offline) -->
+    <string name="live_url" translatable="false">https://onde-ufrpe.netlify.app/</string>
+    <string name="beacon_channel_name">Transmissão do Circular</string>
+    <string name="beacon_channel_description">Aviso fixo enquanto você compartilha a posição do Circular com outros estudantes.</string>
+    <string name="beacon_active_title">📡 Transmitindo o Circular</string>
+    <string name="beacon_active_text">Obrigado por ajudar a Rural! Mantenha o Onde? aberto: a tela fica ligada enquanto você transmite.</string>
+    <string name="beacon_paused_title">⏸️ Transmissão pausada</string>
+    <string name="beacon_paused_text">O Onde? saiu da tela e o GPS parou de enviar. Toque aqui para voltar e continuar transmitindo.</string>
+    <string name="beacon_stop_action">Parar</string>
 </resources>

@@ -1,6 +1,7 @@
 // Onde? — Circular UFRPE · Event bindings for the whole interface
 // (split from the original single-file app.js; see public/js/app.js for boot order)
 
+import { openInstallGuide } from './install.js';
 import { deriveInstitutionalName, validateDisplayName } from '../../shared/geo-engine.js';
 import { UFRPE_CAMPUS } from '../../shared/ufrpe-route.js';
 import { getA11yPrefs, resetA11yPrefs, speakPortuguese } from '../a11y.js';
@@ -228,6 +229,10 @@ export function bindEvents() {
 
   // Quick Menu Modal (☰) & Shift Chip
   els.btnMenu.addEventListener('click', openMenuModal);
+  document.getElementById('btnInstallGuide')?.addEventListener('click', () => {
+    closeMenuModal();
+    openInstallGuide({ force: true });
+  });
   els.btnCloseMenu.addEventListener('click', closeMenuModal);
   els.menuModal.addEventListener('click', ev => {
     if (ev.target === els.menuModal) closeMenuModal();
