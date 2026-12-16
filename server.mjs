@@ -6,6 +6,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ import { pointAtDistance, validateBeaconFix } from './public/shared/geo-engine.j
 import { createApiCore } from './lib/core.mjs';
 import { createMailerFromEnv } from './lib/mailer.mjs';
 import { openStorage } from './lib/storage.mjs';
+import { createFolderShelf, ensureDailyBackup, handleBackupRoute } from './lib/backup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -56,6 +58,7 @@ export function createCircularServer({
   exposeDevCodes = false,
   logger = console,
   storageMode = process.env.ONDE_STORAGE || 'auto', // 'auto' (SQLite when available) | 'sqlite' | 'json'
+  enableBackups = true,
   // Kept for backwards compatibility with older callers; route edits now live in the data file.
   persistRouteFile: _persistRouteFile,
   routeFile: _routeFile
@@ -197,6 +200,15 @@ export function createCircularServer({
 
   if (state.demoActive) startDemo();
 
+  // ── Daily backups (data/backups/, last 14 days) ──
+  const backupShelf = dataFile ? createFolderShelf(path.join(path.dirname(dataFile), 'backups'), fsp, path) : null;
+  const runDailyBackup = () =>
+    backupShelf ? ensureDailyBackup(backupShelf, state).catch(err => logger.error?.('[backup] falha:', err.message)) : null;
+  const backupTimer = backupShelf && enableBackups ? setInterval(runDailyBackup, 60 * 60 * 1000) : null;
+  backupTimer?.unref?.();
+  const firstBackup = backupShelf && enableBackups ? setTimeout(runDailyBackup, 30 * 1000) : null;
+  firstBackup?.unref?.();
+
   // ── HTTP helpers ──
   function sendJson(res, code, obj) {
     res.writeHead(code, {
@@ -287,6 +299,19 @@ export function createCircularServer({
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
+    }
+
+    if (url.pathname.startsWith('/api/admin/backup')) {
+      if (!backupShelf) return sendJson(res, 501, { error: 'Backups precisam de um arquivo de dados.' });
+      if (!core.isAdminRequest(state, body)) return sendJson(res, 403, { error: 'Acesso restrito a administradores.' });
+      const out = await handleBackupRoute({ path: url.pathname, body, state, shelf: backupShelf });
+      if (!out) return sendJson(res, 404, { error: 'Endpoint não encontrado.' });
+      if (out.newState) {
+        state = core.migrateState(out.newState);
+        scheduleSave();
+        broadcast();
+      }
+      return sendJson(res, out.status, out.data);
     }
 
     const result = await core.handle(state, {
@@ -396,8 +421,11 @@ export function createCircularServer({
     getState: () => state,
     storage,
     start: () => new Promise(resolve => server.listen(port, '0.0.0.0', () => resolve(server.address()))),
+    runDailyBackup,
     stop: async () => {
       if (demoInterval) clearInterval(demoInterval);
+      if (backupTimer) clearInterval(backupTimer);
+      if (firstBackup) clearTimeout(firstBackup);
       demoInterval = null;
       await flushSave();
       const closed = new Promise(resolve => server.close(() => resolve()));

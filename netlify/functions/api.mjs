@@ -1,12 +1,23 @@
 // Netlify Functions adapter for Onde? — Circular UFRPE.
 // Same rules as the Node server (lib/core.mjs). State lives in Netlify Blobs and every write is an
 // optimistic, ETag-conditional update, so concurrent requests can no longer overwrite each other.
+//
+// Two blobs:
+//  • "state"     — everything (accounts, sessions, vouchers…), read+written by POST requests;
+//  • "readmodel" — only what the live map needs (reports, GPS, leaderboard, route), kept in sync after
+//                  every write. GET /api/state (the polling traffic) reads just this small blob and the
+//                  answer is cached a few seconds on Netlify's CDN, so most polls never run the function.
 
 import { createApiCore, createLimiter } from '../../lib/core.mjs';
 import { createMailerFromEnv } from '../../lib/mailer.mjs';
+import { createBlobShelf, ensureDailyBackup, handleBackupRoute } from '../../lib/backup.mjs';
 
 const STORE_NAME = 'circular-ufrpe-live';
+const BACKUP_STORE_NAME = 'circular-ufrpe-backups';
 const STATE_KEY = 'state';
+const READMODEL_KEY = 'readmodel';
+const READMODEL_FIELDS = ['sightings', 'beacons', 'ondePings', 'alerts', 'feedbacks', 'contributors', 'history', 'route', 'shiftOverride', 'demoActive', 'blocked'];
+const CDN_CACHE = 'public, durable, max-age=3, stale-while-revalidate=5';
 const MAX_ATTEMPTS = 5;
 
 const limiter = createLimiter(); // best-effort per warm instance; persistent throttles live in the state
@@ -18,6 +29,7 @@ const core = createApiCore({
 });
 
 let memoryState = null; // only used when Netlify Blobs is unavailable (local experiments)
+let memoryReadmodel = null;
 let blobsModule;
 
 async function defaultStore() {
@@ -37,6 +49,26 @@ async function defaultStore() {
   }
 }
 
+async function defaultBackupShelf() {
+  await defaultStore(); // loads the module
+  if (!blobsModule) return memoryShelf();
+  try {
+    return createBlobShelf(blobsModule.getStore({ name: BACKUP_STORE_NAME, consistency: 'strong' }));
+  } catch {
+    return memoryShelf();
+  }
+}
+
+const memoryBackups = new Map();
+function memoryShelf() {
+  return {
+    list: async () => [...memoryBackups.keys()],
+    get: async key => (memoryBackups.has(key) ? structuredClone(memoryBackups.get(key)) : null),
+    put: async (key, v) => void memoryBackups.set(key, structuredClone(v)),
+    remove: async key => void memoryBackups.delete(key)
+  };
+}
+
 async function load(store) {
   if (!store) return { state: core.migrateState(memoryState && structuredClone(memoryState)), etag: null };
   const entry = await store.getWithMetadata(STATE_KEY, { type: 'json', consistency: 'strong' });
@@ -52,26 +84,61 @@ async function save(store, state, etag) {
   return Boolean(res?.modified);
 }
 
-function json(data, status = 200) {
+export function readmodelOf(state) {
+  const data = {};
+  for (const k of READMODEL_FIELDS) data[k] = state[k];
+  return { rev: state.rev || 0, data };
+}
+
+/** Writes the read model unless a newer revision is already stored (compare-and-swap loop). */
+async function publishReadmodel(store, state) {
+  const next = readmodelOf(state);
+  if (!store) {
+    if (!memoryReadmodel || memoryReadmodel.rev <= next.rev) memoryReadmodel = next;
+    return;
+  }
+  for (let i = 0; i < 4; i++) {
+    const cur = await store.getWithMetadata(READMODEL_KEY, { type: 'json', consistency: 'strong' });
+    if (cur?.data && (cur.data.rev || 0) >= next.rev) return;
+    const res = await store.setJSON(READMODEL_KEY, next, cur?.etag ? { onlyIfMatch: cur.etag } : { onlyIfNew: true });
+    if (res?.modified) return;
+  }
+}
+
+async function loadReadmodel(store) {
+  if (!store) return memoryReadmodel;
+  const entry = await store.getWithMetadata(READMODEL_KEY, { type: 'json' });
+  return entry?.data || null;
+}
+
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': '*',
-      'X-Content-Type-Options': 'nosniff'
+      'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders
     }
   });
 }
 
-/** Builds the request handler; tests inject a fake Blobs store (anything with getWithMetadata/setJSON). */
-export function createNetlifyHandler({ getStore = defaultStore } = {}) {
-  return (req, context) => handleRequest(req, context, getStore);
+/** Builds the request handler; tests inject fake Blobs stores (anything with getWithMetadata/setJSON). */
+export function createNetlifyHandler({ getStore = defaultStore, getBackupShelf = defaultBackupShelf } = {}) {
+  return (req, context) => handleRequest(req, context, getStore, getBackupShelf);
 }
 
 export default createNetlifyHandler();
 
-async function handleRequest(req, context, getStore) {
+/** Used by the scheduled function netlify/functions/backup-daily.mjs. */
+export async function runDailyBackup({ getStore = defaultStore, getBackupShelf = defaultBackupShelf } = {}) {
+  const store = await getStore();
+  const { state } = await load(store);
+  return ensureDailyBackup(await getBackupShelf(), state);
+}
+
+async function handleRequest(req, context, getStore, getBackupShelf) {
   const url = new URL(req.url);
   const path = `/api${url.pathname.replace(/^\/(\.netlify\/functions\/api|api)/, '') || '/'}`.replace(/\/$/, '') || '/api';
 
@@ -106,6 +173,41 @@ async function handleRequest(req, context, getStore) {
   const ip = context?.ip || req.headers.get('x-nf-client-connection-ip') || '';
   const store = await getStore();
 
+  // Admin backups (list / create / download / restore)
+  if (req.method === 'POST' && path.startsWith('/api/admin/backup')) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const { state, etag } = await load(store);
+      if (!core.isAdminRequest(state, body)) return json({ error: 'Acesso restrito a administradores.' }, 403);
+      const out = await handleBackupRoute({ path, body, state, shelf: await getBackupShelf() });
+      if (!out) return json({ error: 'Endpoint não encontrado.' }, 404);
+      if (!out.newState) return json(out.data, out.status);
+      const next = core.migrateState(out.newState);
+      next.rev = (state.rev || 0) + 1;
+      if (await save(store, next, etag)) {
+        await publishReadmodel(store, next);
+        return json(out.data, out.status);
+      }
+    }
+    return json({ error: 'Servidor ocupado, tente novamente.' }, 503);
+  }
+
+  // Fast path for the polling traffic: small blob + short CDN cache (browser still never caches).
+  if (req.method === 'GET' && (path === '/api/state' || path === '/api/health')) {
+    if (path === '/api/health') return json({ ok: true, service: 'circular-rural-ufrpe', now: Date.now() });
+    let rm = await loadReadmodel(store);
+    if (!rm) {
+      const { state } = await load(store); // first run after deploy: build it from the full state
+      rm = readmodelOf(state);
+      if (state.rev) await publishReadmodel(store, state);
+    }
+    const light = core.migrateState(structuredClone(rm.data));
+    const result = await core.handle(light, { method: 'GET', path, body: {}, ip, now: Date.now(), query: url.searchParams });
+    return json(result.data, result.status, {
+      'Netlify-CDN-Cache-Control': CDN_CACHE,
+      'Netlify-Vary': 'query=shift|since'
+    });
+  }
+
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const { state, etag } = await load(store);
     const result = await core.handle(state, { method: req.method, path, body, ip, now: Date.now(), query: url.searchParams, skipRateLimits: attempt > 0 });
@@ -114,7 +216,15 @@ async function handleRequest(req, context, getStore) {
       return json({ error: 'O simulador ao vivo só funciona no servidor Node (npm start).' }, 501);
     }
     if (!result.mutated) return json(result.data, result.status);
-    if (await save(store, state, etag)) return json(result.data, result.status);
+    state.rev = (state.rev || 0) + 1;
+    if (await save(store, state, etag)) {
+      try {
+        await publishReadmodel(store, state);
+      } catch (err) {
+        console.error('[onde] falha ao atualizar o readmodel:', err?.message || err);
+      }
+      return json(result.data, result.status);
+    }
     // Someone else wrote in between: reload the fresh state and apply this request again.
     await new Promise(r => setTimeout(r, 30 + Math.random() * 90 * (attempt + 1)));
   }

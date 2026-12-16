@@ -21,6 +21,8 @@ Aplicação web instalável (**PWA**) e aplicativo **Android nativo (`.apk`)** d
 - **🛡️ Editor de Paradas, simulador e troca global de turno restritos a Administradores:** ocultos para alunos e protegidos no servidor com `403 Forbidden`. A chave local é gerada automaticamente em `data/admin.key` (fora do Git); em produção, configure `ONDE_ADMIN_KEY` e/ou `ONDE_ADMIN_EMAILS`.
 - **🎟️ Vouchers verificáveis por parceiros:** cada parceiro (cantina, copiadora, equipe do projeto) recebe um PIN e valida os códigos em `/parceiro.html`. O voucher é marcado como usado e não pode ser usado de novo; o aluno vê "Usado" no app.
 - **📊 Painel admin (`/admin.html`):** números de uso por dia, moderação de relatos e alertas, bloqueio de aparelhos, cadastro de parceiros (PIN mostrado uma única vez) e lista de vouchers.
+- **💾 Backup diário automático:** cópia diária dos dados (sem sessões de login), guardada por 14 dias. No painel admin dá para baixar, fazer um backup na hora e restaurar; antes de restaurar, o estado atual é salvo automaticamente.
+- **💸 Econômico no plano grátis:** na Netlify o app consulta o servidor conforme a atividade (8 s com GPS ao vivo, 15 s com relato recente, 30 s sem informação, 2 min fora do horário) e para de consultar em segundo plano. As leituras usam um blob pequeno e ficam alguns segundos no cache da CDN.
 - **🔒 Segurança e privacidade (LGPD):** IDs de aparelho nunca aparecem para outros alunos (só um pseudônimo SHA-256), limites contra fraude de pontos (teto diário e votos amortecidos por rede), bloqueio de força bruta no login, sessões com validade de 30 dias guardadas só como hash, exclusão de conta pelo próprio app e [Política de Privacidade](public/privacidade.html).
 - **♿ Acessibilidade completa (WCAG 2.1 AA/AAA + eMAG):** tamanho do texto (`100%`–`150%`), Alto Contraste AAA, paleta Daltonismo (Okabe-Ito + `● ▲ ■`), Leitura Facilitada (*Atkinson Hyperlegible*), Botões Grandes, Reduzir Animações, leitura em voz alta (`Alt+O`), **VLibras (Gov.br)** e aviso de **rampa/elevador PCD**.
 
@@ -34,10 +36,12 @@ circular-ufrpe/
 ├── lib/core.mjs                       # ⭐ Núcleo único da API: regras, validação, anti-abuso (usado pelos 2 backends)
 ├── lib/mailer.mjs                     # Envio opcional do código de verificação (Resend via fetch)
 ├── lib/backoffice.mjs                 # Parceiros/vouchers e moderação do painel admin
+├── lib/backup.mjs                     # Backups diários/manuais e restauração
 ├── lib/storage.mjs                    # Persistência: SQLite embutido (node:sqlite) com fallback para JSON
 ├── server.mjs                         # Adaptador Node: HTTP + arquivos estáticos + SSE (/api/stream) + simulador
 ├── netlify.toml                       # Deploy serverless na Netlify
 ├── netlify/functions/api.mjs          # Adaptador Netlify Functions + Blobs (escrita condicional por ETag)
+├── netlify/functions/backup-daily.mjs # Função agendada: backup diário às 03:00 (Recife)
 ├── scripts/export-route.mjs           # Copia a rota editada pelo admin para public/shared/ufrpe-route.js
 ├── .github/workflows/android-apk.yml  # Build automático do .apk no GitHub Actions a cada push
 ├── android/                           # Projeto Android nativo (Gradle + Kotlin + WebViewAssetLoader)
@@ -52,7 +56,7 @@ circular-ufrpe/
 │   ├── admin.html · parceiro.html     # Painel admin e validação de vouchers por parceiros
 │   ├── vendor/leaflet/                # Leaflet 1.9.4 local (funciona offline e no APK sem CDN)
 │   └── shared/{ufrpe-route.js, ufrpe-campus-roads.js, internal-router.js, geo-engine.js, pid.js}
-└── tests/                             # 32 testes: geo/ETA, API ponta a ponta, segurança e persistência
+└── tests/                             # 38 testes: geo/ETA, API ponta a ponta, segurança e persistência
 ```
 
 ---
@@ -70,7 +74,7 @@ Testes e lint (precisam de `npm install` uma vez):
 
 ```bash
 npm install
-npm test      # 32 testes
+npm test      # 38 testes
 npm run lint  # ESLint
 ```
 
