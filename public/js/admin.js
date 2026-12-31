@@ -273,12 +273,26 @@ async function load() {
 }
 
 // ── Events ───────────────────────────────────────────────────────────────────
-document.querySelectorAll('[role=tab]').forEach(tab =>
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
-    document.querySelectorAll('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== tab.dataset.tab));
-  })
-);
+const adminTabs = [...document.querySelectorAll('[role=tab]')];
+function activateAdminTab(tab) {
+  adminTabs.forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+  document.querySelectorAll('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== tab.dataset.tab));
+}
+adminTabs.forEach((tab, idx) => {
+  tab.addEventListener('click', () => activateAdminTab(tab));
+  tab.addEventListener('keydown', ev => {
+    let next = -1;
+    if (ev.key === 'ArrowRight') next = (idx + 1) % adminTabs.length;
+    else if (ev.key === 'ArrowLeft') next = (idx - 1 + adminTabs.length) % adminTabs.length;
+    else if (ev.key === 'Home') next = 0;
+    else if (ev.key === 'End') next = adminTabs.length - 1;
+    if (next >= 0) {
+      ev.preventDefault();
+      adminTabs[next].focus();
+      activateAdminTab(adminTabs[next]);
+    }
+  });
+});
 
 $('btnRefresh').addEventListener('click', load);
 $('btnBackupNow').addEventListener('click', async () => {

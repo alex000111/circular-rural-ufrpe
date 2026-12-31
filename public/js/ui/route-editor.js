@@ -1,6 +1,7 @@
 // Onde? — Circular UFRPE · Admin route & stop editor
 // (split from the original single-file app.js; see public/js/app.js for boot order)
 
+import { stopClosingHour } from '../../shared/geo-engine.js';
 import { UFRPE_CAMPUS } from '../../shared/ufrpe-route.js';
 import { closeMenuModal } from './actions.js';
 import { sync } from './context.js';
@@ -54,7 +55,7 @@ export function renderDraftMapLayers(customPreviewPolyline = null) {
       zIndexOffset: 700,
       alt: `Arraste para mover parada ${idx + 1}: ${st.shortName}`
     }).addTo(S.map);
-    m.bindTooltip(`${idx + 1}. ${st.shortName} (arraste para ajustar)`, { direction: 'top', offset: [0, -10] });
+    m.bindTooltip(`${idx + 1}. ${escapeHtml(st.shortName)} (arraste para ajustar)`, { direction: 'top', offset: [0, -10] });
     m.on('dragend', () => {
       const pos = m.getLatLng();
       S.draftStops[idx].lat = +pos.lat.toFixed(6);
@@ -76,7 +77,15 @@ export function renderDraftList() {
     return;
   }
 
-  els.draftStopsList.innerHTML = S.draftStops.map((st, idx) => `
+  els.draftStopsList.innerHTML = S.draftStops.map((st, idx) => {
+    const closeH = stopClosingHour(st);
+    const closeLabel = closeH === 18 ? '🌆18h' : closeH === 19 ? '☀️19h' : '☀️19h';
+    const closeTitle = closeH === 18
+      ? 'Atendido das 07h às 18h (clique para liberar o dia todo)'
+      : closeH === 19
+        ? 'Atendido das 07h às 19h (clique para mudar para 18h)'
+        : 'Atendido em todos os turnos (clique para fechar às 19h)';
+    return `
     <div class="draft-row" data-draft-idx="${idx}">
       <span class="draft-num" aria-hidden="true">${idx + 1}</span>
       <div class="draft-inputs">
@@ -84,31 +93,43 @@ export function renderDraftList() {
         <span class="draft-coords">${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}</span>
       </div>
       <div class="draft-btns">
-        <button type="button" class="draft-mini-btn ${st.dayOnly ? 'active' : ''}" data-draft-dayonly="${idx}" title="Atendido apenas das 07h às 19h (fecha à noite)" aria-pressed="${Boolean(st.dayOnly)}">☀️19h</button>
+        <button type="button" class="draft-mini-btn ${closeH ? 'active' : ''}" data-draft-dayonly="${idx}" title="${closeTitle}" aria-pressed="${Boolean(closeH)}">${closeLabel}</button>
         <button type="button" class="draft-mini-btn ${st.longStop ? 'active' : ''}" data-draft-long="${idx}" title="Marcar como parada longa" aria-pressed="${Boolean(st.longStop)}">⏱️</button>
         <button type="button" class="draft-mini-btn" data-draft-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Subir parada ${idx + 1}">↑</button>
         <button type="button" class="draft-mini-btn" data-draft-down="${idx}" ${idx === S.draftStops.length - 1 ? 'disabled' : ''} aria-label="Descer parada ${idx + 1}">↓</button>
         <button type="button" class="draft-mini-btn danger" data-draft-del="${idx}" aria-label="Remover parada ${idx + 1}">🗑️</button>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 
   els.draftStopsList.querySelectorAll('[data-draft-name]').forEach(inp => {
     inp.addEventListener('input', () => {
       const i = Number(inp.dataset.draftName);
       S.draftStops[i].shortName = inp.value;
       S.draftStops[i].name = inp.value;
-      S.draftMarkers[i]?.setTooltipContent(`${i + 1}. ${inp.value || `Parada ${i + 1}`} (arraste para ajustar)`);
+      S.draftMarkers[i]?.setTooltipContent(`${i + 1}. ${escapeHtml(inp.value || `Parada ${i + 1}`)} (arraste para ajustar)`);
     });
   });
 
   els.draftStopsList.querySelectorAll('[data-draft-dayonly]').forEach(btn => {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.draftDayonly);
-      S.draftStops[i].dayOnly = !S.draftStops[i].dayOnly;
+      const cur = stopClosingHour(S.draftStops[i]);
+      if (!cur) {
+        S.draftStops[i].dayOnly = true;
+        S.draftStops[i].closesAtHour = 19;
+      } else if (cur === 19) {
+        S.draftStops[i].dayOnly = true;
+        S.draftStops[i].closesAtHour = 18;
+      } else {
+        S.draftStops[i].dayOnly = false;
+        delete S.draftStops[i].closesAtHour;
+      }
       renderDraftList();
-      toast(S.draftStops[i].dayOnly
-        ? `${S.draftStops[i].shortName}: atendido apenas das 07h às 19h.`
-        : `${S.draftStops[i].shortName}: atendido no diurno e noturno.`);
+      const next = stopClosingHour(S.draftStops[i]);
+      toast(next
+        ? `${S.draftStops[i].shortName}: atendido apenas das 07h às ${next}h.`
+        : `${S.draftStops[i].shortName}: atendido em todos os turnos.`);
     });
   });
 

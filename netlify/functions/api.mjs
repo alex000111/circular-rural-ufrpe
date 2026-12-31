@@ -10,7 +10,7 @@
 
 import { createApiCore, createLimiter } from '../../lib/core.mjs';
 import { createMailerFromEnv } from '../../lib/mailer.mjs';
-import { createBlobShelf, ensureDailyBackup, handleBackupRoute } from '../../lib/backup.mjs';
+import { createBlobShelf, createManualBackup, ensureDailyBackup, handleBackupRoute } from '../../lib/backup.mjs';
 
 const STORE_NAME = 'circular-ufrpe-live';
 const BACKUP_STORE_NAME = 'circular-ufrpe-backups';
@@ -111,13 +111,26 @@ async function loadReadmodel(store) {
   return entry?.data || null;
 }
 
-function json(data, status = 200, extraHeaders = {}) {
+const allowedOriginSet = new Set(
+  String(process.env.ONDE_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+);
+
+function corsHeaders(req) {
+  if (!allowedOriginSet.size) return { 'Access-Control-Allow-Origin': '*' };
+  const origin = req?.headers?.get?.('origin') || '';
+  return origin && allowedOriginSet.has(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {};
+}
+
+function json(data, status = 200, extraHeaders = {}, req = null) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*',
+      ...corsHeaders(req),
       'X-Content-Type-Options': 'nosniff',
       ...extraHeaders
     }
@@ -125,8 +138,16 @@ function json(data, status = 200, extraHeaders = {}) {
 }
 
 /** Builds the request handler; tests inject fake Blobs stores (anything with getWithMetadata/setJSON). */
-export function createNetlifyHandler({ getStore = defaultStore, getBackupShelf = defaultBackupShelf } = {}) {
-  return (req, context) => handleRequest(req, context, getStore, getBackupShelf);
+export function createNetlifyHandler({ getStore = defaultStore, getBackupShelf = defaultBackupShelf, mailer } = {}) {
+  const activeCore = mailer !== undefined
+    ? createApiCore({
+        adminKey: process.env.ONDE_ADMIN_KEY || '',
+        adminEmails: process.env.ONDE_ADMIN_EMAILS || '',
+        mailer,
+        limiter: createLimiter()
+      })
+    : core;
+  return (req, context) => handleRequest(req, context, getStore, getBackupShelf, activeCore);
 }
 
 export default createNetlifyHandler();
@@ -138,7 +159,7 @@ export async function runDailyBackup({ getStore = defaultStore, getBackupShelf =
   return ensureDailyBackup(await getBackupShelf(), state);
 }
 
-async function handleRequest(req, context, getStore, getBackupShelf) {
+async function handleRequest(req, context, getStore, getBackupShelf, activeCore = core) {
   const url = new URL(req.url);
   const path = `/api${url.pathname.replace(/^\/(\.netlify\/functions\/api|api)/, '') || '/'}`.replace(/\/$/, '') || '/api';
 
@@ -146,7 +167,7 @@ async function handleRequest(req, context, getStore, getBackupShelf) {
     return new Response(null, {
       status: 204,
       headers: {
-        'Access-Control-Allow-Origin': '*',
+        ...corsHeaders(req),
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
         'Access-Control-Max-Age': '86400'
@@ -156,17 +177,17 @@ async function handleRequest(req, context, getStore, getBackupShelf) {
   if (path === '/api/stream') {
     // Serverless functions can't hold SSE connections. HTTP 204 tells EventSource to stop reconnecting
     // (no console error spam); the app then falls back to polling automatically.
-    return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': '*' } });
+    return new Response(null, { status: 204, headers: corsHeaders(req) });
   }
 
   let body = {};
   if (req.method === 'POST') {
     const text = await req.text();
-    if (text.length > 64 * 1024) return json({ error: 'Payload too large' }, 413);
+    if (Buffer.byteLength(text, 'utf8') > 64 * 1024) return json({ error: 'Payload too large' }, 413, {}, req);
     try {
       body = text.trim() ? JSON.parse(text) : {};
     } catch {
-      return json({ error: 'JSON inválido' }, 400);
+      return json({ error: 'JSON inválido' }, 400, {}, req);
     }
   }
 
@@ -175,60 +196,104 @@ async function handleRequest(req, context, getStore, getBackupShelf) {
 
   // Admin backups (list / create / download / restore)
   if (req.method === 'POST' && path.startsWith('/api/admin/backup')) {
+    const shelf = await getBackupShelf();
+    let safetyBackupKey = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const { state, etag } = await load(store);
-      if (!core.isAdminRequest(state, body)) return json({ error: 'Acesso restrito a administradores.' }, 403);
-      const out = await handleBackupRoute({ path, body, state, shelf: await getBackupShelf() });
-      if (!out) return json({ error: 'Endpoint não encontrado.' }, 404);
-      if (!out.newState) return json(out.data, out.status);
-      const next = core.migrateState(out.newState);
+      const adminCheck = activeCore.checkAdminRequest(state, body, { ip, skipRateLimits: attempt > 0 });
+      if (adminCheck.errorReply) {
+        if (adminCheck.errorReply.mutated) {
+          state.rev = (state.rev || 0) + 1;
+          await save(store, state, etag);
+        }
+        return json(adminCheck.errorReply.data, adminCheck.errorReply.status, {}, req);
+      }
+      if (!adminCheck.isAdmin) return json({ error: 'Acesso restrito a administradores.' }, 403, {}, req);
+      // Take the pre-restore safety backup ONCE outside retry conflicts so we never create duplicates.
+      if (path === '/api/admin/backup/restore' && !safetyBackupKey) {
+        const targetExists = typeof body.key === 'string' && /^(daily|manual)\/[0-9A-Za-z-]+$/.test(body.key) && (await shelf.get(body.key));
+        if (targetExists) {
+          safetyBackupKey = await createManualBackup(shelf, state, Date.now(), 'antes de restaurar');
+        }
+      }
+      const out = await handleBackupRoute({ path, body, state, shelf, safetyBackupKey });
+      if (!out) return json({ error: 'Endpoint não encontrado.' }, 404, {}, req);
+      if (!out.newState) return json(out.data, out.status, {}, req);
+      const next = activeCore.migrateState(out.newState);
       next.rev = (state.rev || 0) + 1;
       if (await save(store, next, etag)) {
         await publishReadmodel(store, next);
-        return json(out.data, out.status);
+        return json(out.data, out.status, {}, req);
       }
+      await new Promise(r => setTimeout(r, 30 + Math.random() * 90 * (attempt + 1)));
     }
-    return json({ error: 'Servidor ocupado, tente novamente.' }, 503);
+    return json({ error: 'Servidor ocupado, tente novamente.' }, 503, {}, req);
   }
 
   // Fast path for the polling traffic: small blob + short CDN cache (browser still never caches).
   if (req.method === 'GET' && (path === '/api/state' || path === '/api/health')) {
-    if (path === '/api/health') return json({ ok: true, service: 'circular-rural-ufrpe', now: Date.now() });
+    if (path === '/api/health') return json({ ok: true, service: 'circular-rural-ufrpe', now: Date.now() }, 200, {}, req);
     let rm = await loadReadmodel(store);
     if (!rm) {
       const { state } = await load(store); // first run after deploy: build it from the full state
       rm = readmodelOf(state);
       if (state.rev) await publishReadmodel(store, state);
     }
-    const light = core.migrateState(structuredClone(rm.data));
-    const result = await core.handle(light, { method: 'GET', path, body: {}, ip, now: Date.now(), query: url.searchParams });
-    return json(result.data, result.status, {
-      'Netlify-CDN-Cache-Control': CDN_CACHE,
-      'Netlify-Vary': 'query=shift|since'
-    });
+    const light = activeCore.migrateState(structuredClone(rm.data));
+    const result = await activeCore.handle(light, { method: 'GET', path, body: {}, ip, now: Date.now(), query: url.searchParams });
+    return json(
+      result.data,
+      result.status,
+      {
+        'Netlify-CDN-Cache-Control': CDN_CACHE,
+        'Netlify-Vary': 'query=shift|since'
+      },
+      req
+    );
   }
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const { state, etag } = await load(store);
-    const result = await core.handle(state, { method: req.method, path, body, ip, now: Date.now(), query: url.searchParams, skipRateLimits: attempt > 0 });
+    const result = await activeCore.handle(state, {
+      method: req.method,
+      path,
+      body,
+      ip,
+      now: Date.now(),
+      query: url.searchParams,
+      skipRateLimits: attempt > 0,
+      deferEffects: true
+    });
 
     if (result.effect === 'demo:on' || result.effect === 'demo:off') {
-      return json({ error: 'O simulador ao vivo só funciona no servidor Node (npm start).' }, 501);
+      return json({ error: 'O simulador ao vivo só funciona no servidor Node (npm start).' }, 501, {}, req);
     }
-    if (!result.mutated) return json(result.data, result.status);
+    if (!result.mutated) return json(result.data, result.status, {}, req);
     state.rev = (state.rev || 0) + 1;
     if (await save(store, state, etag)) {
-      try {
-        await publishReadmodel(store, state);
-      } catch (err) {
-        console.error('[onde] falha ao atualizar o readmodel:', err?.message || err);
+      if (result.afterSave) {
+        try {
+          const delivered = await result.afterSave();
+          if (Object.prototype.hasOwnProperty.call(result.data || {}, 'verificationEmailSent')) {
+            result.data.verificationEmailSent = Boolean(delivered);
+          }
+        } catch (err) {
+          console.error('[onde] falha ao executar efeito pós-save:', err?.message || err);
+        }
       }
-      return json(result.data, result.status);
+      if (result.publicMutated !== false) {
+        try {
+          await publishReadmodel(store, state);
+        } catch (err) {
+          console.error('[onde] falha ao atualizar o readmodel:', err?.message || err);
+        }
+      }
+      return json(result.data, result.status, {}, req);
     }
     // Someone else wrote in between: reload the fresh state and apply this request again.
     await new Promise(r => setTimeout(r, 30 + Math.random() * 90 * (attempt + 1)));
   }
-  return json({ error: 'Servidor ocupado, tente novamente.' }, 503);
+  return json({ error: 'Servidor ocupado, tente novamente.' }, 503, {}, req);
 }
 
 export const config = { path: ['/api/*'] };

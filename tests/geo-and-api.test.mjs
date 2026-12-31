@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {
   UFRPE_STOPS,
   UFRPE_LOOP_POLYLINE,
+  UFRPE_EVENING_POLYLINE,
   UFRPE_NIGHT_POLYLINE
 } from '../public/shared/ufrpe-route.js';
 import {
@@ -23,11 +24,12 @@ import {
 import { routeInternalCampusLoop } from '../public/shared/internal-router.js';
 import { createCircularServer } from '../server.mjs';
 
-test('UFRPE internal route has 10 day stops (with Stop 10 Prefeitura) and 8 night stops, straight CEGOE, Agricultora aligned, Pesca loop, and DLCH return', () => {
+test('UFRPE internal route has 11 day stops (including Ciência Florestal & Prefeitura), 10 evening stops, and 9 night stops, straight CEGOE, Agricultora aligned, Pesca loop, and DLCH return', () => {
   const preparedDay = prepareLoopRoute(UFRPE_LOOP_POLYLINE, UFRPE_STOPS);
-  assert.equal(preparedDay.stops.length, 10);
-  assert.equal(preparedDay.stops[9].id, 'prefeitura', 'Stop 10 must be Prefeitura do Campus');
-  assert.ok(preparedDay.length > 4200 && preparedDay.length < 5100, `Unexpected day length: ${preparedDay.length}`);
+  assert.equal(preparedDay.stops.length, 11);
+  assert.equal(preparedDay.stops[9].id, 'ciencia_florestal', 'Stop 10 must be Próximo Departamento de Ciência Florestal');
+  assert.equal(preparedDay.stops[10].id, 'prefeitura', 'Stop 11 must be Prefeitura do Campus');
+  assert.ok(preparedDay.length > 4400 && preparedDay.length < 5300, `Unexpected day length: ${preparedDay.length}`);
 
   // 1. Pesca back-loop contour present (east of -34.9437)
   const contoursBehindPesca = UFRPE_LOOP_POLYLINE.some(([lat, lng]) => lat < -8.0195 && lng > -34.9437);
@@ -50,33 +52,54 @@ test('UFRPE internal route has 10 day stops (with Stop 10 Prefeitura) and 8 nigh
     );
   }
 
-  // 4. Night shift keeps 8 stops (including Prefeitura) and drops Zootecnia & Pesca
+  // 4. Evening transition (18:00-19:00): drops Pesca at 18:00, keeps Zootecnia, Ciência Florestal & Prefeitura (10 stops)
+  const eveningPart = partitionStopsByShift(UFRPE_STOPS, 'evening');
+  assert.equal(eveningPart.activeStops.length, 10);
+  assert.equal(eveningPart.activeStops[0].id, 'zootecnia', 'Zootecnia must stay active between 18:00 and 19:00');
+  assert.equal(eveningPart.activeStops[8].id, 'ciencia_florestal');
+  assert.equal(eveningPart.activeStops[9].id, 'prefeitura');
+  assert.deepEqual(eveningPart.closedStops.map(s => s.id), ['pesca']);
+  const eveningContoursBehindPesca = UFRPE_EVENING_POLYLINE.some(([lat, lng]) => lat < -8.0195 && lng > -34.9437);
+  assert.equal(eveningContoursBehindPesca, false, 'Evening route (18:00-19:00) must skip the Pesca back-loop');
+  const preparedEvening = prepareLoopRoute(UFRPE_EVENING_POLYLINE, eveningPart.activeStops);
+  assert.ok(preparedEvening.length < preparedDay.length, 'Evening loop must be shorter without Pesca');
+
+  // 5. Night shift (19:00-22:30): keeps 9 stops (including Ciência Florestal & Prefeitura) and drops Zootecnia & Pesca
   const nightPart = partitionStopsByShift(UFRPE_STOPS, 'night');
-  assert.equal(nightPart.activeStops.length, 8);
-  assert.equal(nightPart.activeStops[7].id, 'prefeitura');
+  assert.equal(nightPart.activeStops.length, 9);
+  assert.equal(nightPart.activeStops[7].id, 'ciencia_florestal');
+  assert.equal(nightPart.activeStops[8].id, 'prefeitura');
   assert.equal(nightPart.closedStops.length, 2);
   assert.deepEqual(nightPart.closedStops.map(s => s.id).sort(), ['pesca', 'zootecnia']);
 
-  // 5. Night return Prefeitura -> CEGOE follows the west-of-DLCH / P / CENAPESQ red line (passes west of -34.9500 around DLCH lat -8.0190)
+  // 6. Night return Prefeitura -> CEGOE follows the west-of-DLCH / P / CENAPESQ red line (passes west of -34.9500 around DLCH lat -8.0190)
   const nightFollowsDlch = UFRPE_NIGHT_POLYLINE.some(([lat, lng]) => lat < -8.0182 && lat > -8.0203 && lng < -34.9498);
   assert.equal(nightFollowsDlch, true, 'Night return Prefeitura -> CEGOE must follow Rua Esperança -> Transrural -> west of DLCH -> P -> CEGOE');
 
   const preparedNight = prepareLoopRoute(UFRPE_NIGHT_POLYLINE, nightPart.activeStops);
-  assert.ok(preparedNight.length < preparedDay.length, 'Night loop must be shorter without Zootecnia & Pesca');
+  assert.ok(preparedNight.length < preparedEvening.length, 'Night loop must be shorter without Zootecnia & Pesca');
 
   const reRoutedDay = routeInternalCampusLoop(UFRPE_STOPS);
   assert.equal(reRoutedDay.snapped, true);
   assert.equal(reRoutedDay.polyline.some(([lat, lng]) => lat < -8.0195 && lng > -34.9437), true);
 });
 
-test('Recife clock operates 07:00-22:30 and switches automatically from day to night at 19:00', () => {
+test('Recife clock operates 07:00-22:30 and switches automatically at 18:00 (Pesca closes) and 19:00 (Zootecnia closes)', () => {
   const at0700 = Date.UTC(2026, 11, 7, 10, 0, 0);
   assert.equal(recifeClock(at0700).inOperatingWindow, true);
   assert.equal(recifeClock(at0700).autoShift, 'day');
 
+  const at1759 = Date.UTC(2026, 11, 7, 20, 59, 0);
+  assert.equal(recifeClock(at1759).inOperatingWindow, true);
+  assert.equal(recifeClock(at1759).autoShift, 'day');
+
+  const at1800 = Date.UTC(2026, 11, 7, 21, 0, 0);
+  assert.equal(recifeClock(at1800).inOperatingWindow, true);
+  assert.equal(recifeClock(at1800).autoShift, 'evening');
+
   const at1859 = Date.UTC(2026, 11, 7, 21, 59, 0);
   assert.equal(recifeClock(at1859).inOperatingWindow, true);
-  assert.equal(recifeClock(at1859).autoShift, 'day');
+  assert.equal(recifeClock(at1859).autoShift, 'evening');
 
   const at1900 = Date.UTC(2026, 11, 7, 22, 0, 0);
   assert.equal(recifeClock(at1900).inOperatingWindow, true);
@@ -277,7 +300,7 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     const preview = await fetch(`${base}/api/state?shift=night`).then(r => r.json());
     assert.equal(preview.schedule.shift, 'night');
 
-    // Night shift (19h-22h30): 8 active stops (keeps Prefeitura!), Zootecnia & Pesca closed
+    // Night shift (19h-22h30): 9 active stops (keeps Ciência Florestal & Prefeitura!), Zootecnia & Pesca closed
     const nightRes = await fetch(`${base}/api/shift`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -285,19 +308,37 @@ test('End-to-end HTTP API handles sighting, ramp status, shift switching (10 day
     }).then(r => r.json());
     assert.equal(nightRes.ok, true);
     assert.equal(nightRes.snapshot.schedule.shift, 'night');
-    assert.equal(nightRes.snapshot.stops.length, 8);
-    assert.equal(nightRes.snapshot.stops[7].id, 'prefeitura');
+    assert.equal(nightRes.snapshot.stops.length, 9);
+    assert.equal(nightRes.snapshot.stops[8].id, 'prefeitura');
     assert.equal(nightRes.snapshot.schedule.closedStops.length, 2);
 
-    // Day shift (07h-19h): 10 active stops, 0 closed
+    // Evening transition (18h-19h): 10 active stops (Zootecnia, Ciência Florestal & Prefeitura stay open; Pesca closes at 18h)
+    const eveningPreview = await fetch(`${base}/api/state?shift=evening`).then(r => r.json());
+    assert.equal(eveningPreview.schedule.shift, 'evening');
+    assert.equal(eveningPreview.stops.length, 10);
+    assert.equal(eveningPreview.stops[0].id, 'zootecnia');
+    assert.deepEqual(eveningPreview.schedule.closedStops.map(s => s.id), ['pesca']);
+
+    // Legacy saved route migration: Pesca without closesAtHour still closes at 18h after migrateState
+    const { createApiCore } = await import('../lib/core.mjs');
+    const core = createApiCore();
+    const legacyStops = UFRPE_STOPS.map(({ closesAtHour: _ignored, ...s }) => ({ ...s }));
+    const migrated = core.migrateState({
+      route: { campus: {}, stops: legacyStops, dayPolyline: UFRPE_LOOP_POLYLINE, nightPolyline: UFRPE_NIGHT_POLYLINE }
+    });
+    const migratedEvening = core.snapshot(migrated, Date.now(), 'evening');
+    assert.deepEqual(migratedEvening.schedule.closedStops.map(s => s.id), ['pesca']);
+    assert.equal(migratedEvening.stops.length, 10);
+
+    // Day shift (07h-18h): 11 active stops, 0 closed
     const dayRes = await fetch(`${base}/api/shift`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'day', adminKey: app.adminKey })
     }).then(r => r.json());
     assert.equal(dayRes.snapshot.schedule.shift, 'day');
-    assert.equal(dayRes.snapshot.stops.length, 10);
-    assert.equal(dayRes.snapshot.stops[9].id, 'prefeitura');
+    assert.equal(dayRes.snapshot.stops.length, 11);
+    assert.equal(dayRes.snapshot.stops[10].id, 'prefeitura');
     assert.equal(dayRes.snapshot.schedule.closedStops.length, 0);
 
     // Sighting with wheelchair ramp status

@@ -117,6 +117,13 @@ export function buildSpokenStatus(snapshot, myStopId) {
         ? `Rota noturna ativa após 19 horas: ${closedNames} fechados.`
         : 'Rota noturna ativa após 19 horas.'
     );
+  } else if (snapshot.schedule?.shift === 'evening') {
+    const closedNames = (snapshot.schedule.closedStops || []).map(s => s.shortName).join(' e ');
+    parts.push(
+      closedNames
+        ? `Rota de transição entre 18 e 19 horas: ${closedNames} fechado a partir das 18 horas; Zootecnia segue ativa até 19 horas.`
+        : 'Rota de transição entre 18 e 19 horas.'
+    );
   }
 
   if (snapshot.activeAlert) {
@@ -212,11 +219,22 @@ export function toggleVLibras(enabled) {
   document.body.appendChild(script);
 }
 
+let openModalDepth = 0;
+
+function setBackgroundInert(isInert) {
+  const shell = document.querySelector('.app-shell');
+  if (!shell) return;
+  if ('inert' in shell) shell.inert = isInert;
+  if (isInert) shell.setAttribute('aria-hidden', 'true');
+  else shell.removeAttribute('aria-hidden');
+}
+
 /**
- * Accessible Focus Trap for dialogs/bottom sheets (Tab/Shift+Tab cycling + Escape + focus restore).
+ * Accessible Focus Trap for dialogs/bottom sheets (Tab/Shift+Tab cycling + Escape + inert background + focus restore).
  */
 export function createFocusTrap(modalEl, onClose) {
   let previousFocus = null;
+  let active = false;
   const focusableSelector =
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -251,6 +269,11 @@ export function createFocusTrap(modalEl, onClose) {
 
   return {
     activate() {
+      if (!active) {
+        active = true;
+        openModalDepth += 1;
+        setBackgroundInert(true);
+      }
       previousFocus = document.activeElement;
       requestAnimationFrame(() => {
         const list = getFocusable();
@@ -258,6 +281,11 @@ export function createFocusTrap(modalEl, onClose) {
       });
     },
     deactivate() {
+      if (active) {
+        active = false;
+        openModalDepth = Math.max(0, openModalDepth - 1);
+        if (openModalDepth === 0) setBackgroundInert(false);
+      }
       if (previousFocus && typeof previousFocus.focus === 'function') {
         previousFocus.focus();
       }

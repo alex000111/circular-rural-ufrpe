@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private const val CHANNEL_ID = "beacon"
     private const val NOTIFICATION_ID = 42
     private const val ACTION_STOP_BEACON = "br.ufrpe.onde.circular.STOP_BEACON"
+    private val ALLOWED_EXTERNAL_SCHEMES = setOf("https", "http", "mailto", "tel", "whatsapp", "geo")
   }
 
   private lateinit var webView: WebView
@@ -132,7 +133,7 @@ class MainActivity : ComponentActivity() {
       allowFileAccess = false
       allowContentAccess = false
       mediaPlaybackRequiresUserGesture = false
-      mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       userAgentString = "$userAgentString OndeUFRPE-Android/1.2"
     }
 
@@ -148,10 +149,11 @@ class MainActivity : ComponentActivity() {
         view: WebView,
         request: WebResourceRequest
       ): Boolean {
+        val scheme = request.url.scheme.orEmpty().lowercase()
         val host = request.url.host.orEmpty()
-        // The official site and the bundled offline copy stay inside the app
-        if (host == ASSETS_HOST || host == liveHost) return false
-        // WhatsApp, phone, mail and other links open in their own Android apps
+        // Only HTTPS requests to the official site or bundled offline copy stay inside the app
+        if (scheme == "https" && (host == ASSETS_HOST || host == liveHost)) return false
+        // WhatsApp, phone, mail and other allowlisted links open in their own Android apps
         return openExternalUri(request.url)
       }
 
@@ -179,6 +181,14 @@ class MainActivity : ComponentActivity() {
         origin: String,
         callback: GeolocationPermissions.Callback
       ) {
+        val uri = Uri.parse(origin)
+        val allowedOrigin = uri.scheme.equals("https", ignoreCase = true) &&
+          (uri.host == liveHost || uri.host == ASSETS_HOST)
+        if (!allowedOrigin) {
+          callback.invoke(origin, false, false)
+          return
+        }
+
         val hasFine = ContextCompat.checkSelfPermission(
           this@MainActivity,
           Manifest.permission.ACCESS_FINE_LOCATION
@@ -191,6 +201,7 @@ class MainActivity : ComponentActivity() {
         if (hasFine || hasCoarse) {
           callback.invoke(origin, true, false)
         } else {
+          pendingGeoCallback?.invoke(pendingGeoOrigin, false, false)
           pendingGeoOrigin = origin
           pendingGeoCallback = callback
           locationPermissionLauncher.launch(
@@ -231,7 +242,8 @@ class MainActivity : ComponentActivity() {
   private fun isOnline(): Boolean {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
   }
 
   private fun loadFallback() {
@@ -326,15 +338,27 @@ class MainActivity : ComponentActivity() {
 
   override fun onPause() {
     super.onPause()
-    if (beaconActive) showBeaconNotification(paused = true)
+    if (beaconActive) {
+      showBeaconNotification(paused = true)
+    } else {
+      webView.onPause()
+    }
   }
 
   override fun onResume() {
     super.onResume()
-    if (beaconActive) showBeaconNotification(paused = false)
+    webView.onResume()
+    if (beaconActive) {
+      showBeaconNotification(paused = false)
+    } else if (usingFallback && isOnline()) {
+      usingFallback = false
+      webView.loadUrl(liveUrl)
+    }
   }
 
   private fun openExternalUri(uri: Uri): Boolean {
+    val scheme = uri.scheme.orEmpty().lowercase()
+    if (scheme !in ALLOWED_EXTERNAL_SCHEMES) return true
     return try {
       val intent = Intent(Intent.ACTION_VIEW, uri).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -342,7 +366,7 @@ class MainActivity : ComponentActivity() {
       startActivity(intent)
       true
     } catch (_: Exception) {
-      false
+      true
     }
   }
 

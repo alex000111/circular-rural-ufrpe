@@ -686,6 +686,7 @@ html, body {
 
 .shift-pills {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--surface);
   padding: 3px;
@@ -708,6 +709,11 @@ html, body {
 .shift-pill.active {
   background: var(--green-tint);
   color: var(--green);
+}
+
+.shift-bar.is-evening .shift-pill.active {
+  background: var(--amber-tint);
+  color: var(--amber);
 }
 
 .shift-bar.is-night .shift-pill.active {
@@ -984,6 +990,18 @@ html, body {
   border-color: rgba(249, 178, 51, 0.45);
 }
 
+.map-shift-chip.is-evening {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+[data-theme="dark"] .map-shift-chip.is-evening {
+  background: #3b2a10;
+  color: #fcd34d;
+  border-color: #f59e0b;
+}
+
 .map-shift-chip.is-night {
   background: #1b2d4f;
   color: #f9b233;
@@ -1032,6 +1050,11 @@ html, body {
 
 [data-theme="dark"] .leaflet-tile-pane {
   filter: brightness(0.82) contrast(1.06) saturate(0.85);
+}
+
+.map-stage.is-list-mode .map-fabs,
+.map-stage.is-list-mode .map-legend {
+  display: none;
 }
 
 .map-legend {
@@ -2169,7 +2192,13 @@ html, body {
   gap: 14px;
 }
 
-.field-group label {
+.modal-sheet-a11y {
+  scrollbar-gutter: stable;
+  padding-right: 16px;
+}
+
+.field-group label,
+.field-group .field-label {
   display: block;
   font-size: 0.78rem;
   font-weight: 700;
@@ -2350,7 +2379,7 @@ html, body {
   line-height: 1.35;
 }
 
-/* Accessible Toggle Switch */
+/* Accessible Toggle Switch (expanded touch hit-area via ::before) */
 .switch-btn {
   position: relative;
   width: 50px;
@@ -2362,6 +2391,27 @@ html, body {
   cursor: pointer;
   flex-shrink: 0;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.switch-btn::before {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+
+[data-large-targets="true"] .switch-btn {
+  width: 58px;
+  height: 34px;
+  min-height: 34px !important;
+}
+
+[data-large-targets="true"] .switch-btn::after {
+  width: 26px;
+  height: 26px;
+}
+
+[data-large-targets="true"] .switch-btn[aria-checked="true"]::after {
+  transform: translateX(24px);
 }
 
 .switch-btn::after {
@@ -2431,7 +2481,7 @@ kbd {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 1200;
+  z-index: 2400;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2559,6 +2609,7 @@ kbd {
   color: var(--text);
   font-family: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
@@ -2805,10 +2856,29 @@ kbd {
   line-height: 1.45;
 }
 
+.account-user-svg {
+  display: inline-block;
+  vertical-align: -2px;
+  flex-shrink: 0;
+}
+
 .auth-mode-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+  margin-top: 8px;
+  margin-bottom: 10px;
+}
+
+.roadmap-note-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8rem;
 }
 
 .auth-form {
@@ -3337,7 +3407,7 @@ kbd {
   border-top: 4px solid var(--ufrpe-gold);
   box-shadow: 0 18px 40px rgba(16, 28, 51, 0.28);
 }
-.install-sheet h2 { margin: 0 32px 6px 0; font-size: 1.05rem; color: var(--ufrpe-navy); }
+.install-sheet h2 { margin: 0 32px 6px 0; font-size: 1.05rem; color: var(--text); }
 .install-sheet p { margin: 0 0 8px; font-size: 0.88rem; line-height: 1.45; }
 .install-sheet ol { margin: 6px 0 8px; padding-left: 20px; font-size: 0.9rem; line-height: 1.55; }
 .install-sheet li { margin-bottom: 6px; }
@@ -3349,4 +3419,23 @@ kbd {
 }
 .install-later { border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.85rem; text-decoration: underline; padding: 6px 0; cursor: pointer; }
 .btn-install { border: 0; border-radius: 12px; min-height: 46px; padding: 10px 18px; font: inherit; font-weight: 800; background: var(--ufrpe-navy); color: #fff; cursor: pointer; margin: 4px 0 6px; }
+[data-theme="dark"] .btn-install { background: var(--ufrpe-gold); color: #101c33; }
 .install-sheet button:focus-visible { outline: 3px solid var(--ufrpe-gold); outline-offset: 2px; }
+
+/* Mobile polish: prevent legend/attribution overlap and header subtitle truncation */
+@media (max-width: 520px) {
+  .map-legend {
+    bottom: 24px;
+    left: 8px;
+    max-width: calc(100% - 66px);
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 0.67rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .brand-sub-campus {
+    display: none;
+  }
+}

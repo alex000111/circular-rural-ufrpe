@@ -20,8 +20,8 @@ export const TOUR_STEPS = [
   },
   {
     selector: '.map-panel',
-    title: '🗺️ Rota 100% Interna & Turnos Diurno/Noturno',
-    body: 'O mapa segue as vias internas da UFRPE: 10 paradas das 07h às 19h (com Zootecnia e Pesca) e troca automática às 19h para 8 paradas até 22h30. Se o 4G estiver fraco, alterne para ⚡ Linha Rápida!'
+    title: '🗺️ Rota 100% Interna & Turnos Automáticos',
+    body: 'O mapa segue as vias internas da UFRPE: 11 paradas das 07h às 18h, 10 paradas das 18h às 19h (Pesca fecha às 18h) e 9 paradas das 19h às 22h30 (sem Pesca e Zootecnia). Se o 4G estiver fraco, alterne para ⚡ Lista!'
   },
   {
     selector: '.hero-card',
@@ -138,6 +138,7 @@ export function switchView(mode) {
   els.viewLineBtn.setAttribute('aria-selected', String(mode === 'line'));
   els.leafletMap.classList.toggle('hidden', mode !== 'map');
   els.schematicView.classList.toggle('hidden', mode !== 'line');
+  els.mapContainer?.classList.toggle('is-list-mode', mode === 'line');
   if (mode === 'map' && S.map) {
     setTimeout(() => S.map.invalidateSize(), 60);
   }

@@ -99,6 +99,10 @@ export function routeInternalCampusLoop(stops) {
 
     // If a point is inside/near campus (< 220m of an internal campus road), route strictly on internal graph
     if (na.dist <= 220 && nb.dist <= 220) {
+      if (na.idx === nb.idx) {
+        if (poly.length === 0) poly.push([graphNodes[na.idx][0], graphNodes[na.idx][1]]);
+        continue;
+      }
       const res = shortestPath(na.idx, nb.idx);
       if (res && res.coords.length >= 2) {
         totalMeters += res.dist;

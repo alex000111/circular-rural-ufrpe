@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="/css/app.css?v=15" />
+  <link rel="stylesheet" href="/css/app.css?v=16" />
 </head>
 <body>
   <!-- Quick Brand Splash Screen (respects reduced motion, dismisses automatically or on tap) -->
@@ -50,20 +50,20 @@
               <span id="connLabel" class="conn-label-text">Conectando…</span>
             </span>
           </div>
-          <span class="brand-sub">Circular UFRPE · Dois Irmãos</span>
+          <span class="brand-sub">Circular UFRPE<span class="brand-sub-campus"> · Dois Irmãos</span></span>
         </div>
       </div>
 
       <div class="topbar-actions">
         <button id="btnAccount" class="btn-account" type="button" aria-haspopup="dialog" aria-controls="accountModal" title="Entrar, ver seu Score e trocar pontos por recompensas">
-          <span id="accountBtnIcon" aria-hidden="true">👤</span>
+          <span id="accountBtnIcon" aria-hidden="true"><svg class="account-user-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.8 4.8-5.5 8-5.5s6.5 1.7 8 5.5"/></svg></span>
           <span id="accountBtnLabel">Entrar</span>
           <span id="accountPtsPill" class="account-pts-pill hidden">0 pts</span>
         </button>
         <button id="btnA11y" class="btn-a11y" type="button" aria-haspopup="dialog" aria-controls="a11yModal" aria-expanded="false" title="Abrir opções de acessibilidade (Alt+A)">
           <span aria-hidden="true">♿</span>
           <span class="a11y-btn-label">Acessibilidade</span>
-          <span id="a11yCountBadge" class="a11y-count hidden" aria-label="opções de acessibilidade ativas">0</span>
+          <span id="a11yCountBadge" class="a11y-count hidden" aria-label="0 opções de acessibilidade ativas">0</span>
         </button>
         <button id="btnMenu" class="btn-menu" type="button" aria-haspopup="dialog" aria-controls="menuModal" aria-expanded="false" aria-label="Abrir menu de opções (Turno, Simulação, Tema, Tour)" title="Mais opções">
           ☰
@@ -89,12 +89,12 @@
         </div>
 
         <p class="sr-only">
-          O mapa interativo exibe o trajeto circular interno na UFRPE Dois Irmãos (4,7 km diurno / 3,2 km noturno). Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
+          O mapa interativo exibe o trajeto circular interno na UFRPE Dois Irmãos (4,9 km diurno / 4,4 km das 18h às 19h / 3,4 km noturno). Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
         </p>
 
         <div id="mapContainer" class="map-stage">
           <div id="leafletMap" class="leaflet-canvas" role="region" aria-label="Mapa interativo do Campus Dois Irmãos da UFRPE"></div>
-          <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as 10 paradas do Circular"></div>
+          <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as paradas do Circular"></div>
 
           <!-- Floating Top Pill Bar over Map (minimalist Google Maps / Uber style) -->
           <div class="map-float-top">
@@ -102,8 +102,8 @@
               <button id="viewMapBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="leafletMap">🗺️ Mapa</button>
               <button id="viewLineBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="schematicView">⚡ Lista</button>
             </div>
-            <button id="btnShiftChip" class="map-shift-chip" type="button" title="Ver ou alternar turno diurno/noturno no menu">
-              <span id="shiftChipText">☀️ 07h–19h</span>
+            <button id="btnShiftChip" class="map-shift-chip" type="button" title="Ver ou alternar turno (07h–18h / 18h–19h / 19h–22h30) no menu">
+              <span id="shiftChipText">☀️ 07h–18h</span>
             </button>
           </div>
 
@@ -115,7 +115,7 @@
 
           <!-- Floating Legend -->
           <div class="map-legend" aria-hidden="true">
-            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Rota (4,7 km)</span></span>
+            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Rota (4,9 km)</span></span>
             <span><i class="swatch swatch-bus"></i> Circular</span>
             <span><i class="swatch swatch-onde"></i> "Onde?"</span>
           </div>
@@ -372,28 +372,28 @@
       </div>
 
       <div class="modal-mode-tabs" role="tablist" aria-label="Tipo de relato">
-        <button id="modeSightingBtn" class="seg-btn active" type="button" role="tab" aria-selected="true">🚌 Avistamento</button>
-        <button id="modeAlertBtn" class="seg-btn" type="button" role="tab" aria-selected="false">⚠️ Problema / Aviso</button>
+        <button id="modeSightingBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="sightingForm">🚌 Avistamento</button>
+        <button id="modeAlertBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="alertForm">⚠️ Problema / Aviso</button>
       </div>
 
       <!-- Sighting Form -->
-      <form id="sightingForm" class="modal-body">
+      <form id="sightingForm" class="modal-body" role="tabpanel" aria-labelledby="modeSightingBtn">
         <div class="field-group">
-          <label id="lblModalStop">Onde você viu o Circular?</label>
-          <div id="modalStopGrid" class="stop-chip-grid" role="radiogroup" aria-labelledby="lblModalStop"></div>
+          <span id="lblModalStop" class="field-label">Onde você viu o Circular?</span>
+          <div id="modalStopGrid" class="stop-chip-grid" role="group" aria-labelledby="lblModalStop"></div>
         </div>
 
         <div class="field-group">
-          <label id="lblStatus">Situação agora (o Circular costuma esperar ~10 min nas paradas)</label>
-          <div class="choice-row" role="radiogroup" aria-labelledby="lblStatus">
+          <span id="lblStatus" class="field-label">Situação agora (o Circular costuma esperar ~10 min nas paradas)</span>
+          <div class="choice-row" role="group" aria-labelledby="lblStatus">
             <button type="button" class="choice-chip active" data-status="parado" aria-pressed="true">🅿️ Parado no ponto (~10 min)</button>
             <button type="button" class="choice-chip" data-status="passou" aria-pressed="false">💨 Em movimento / saiu</button>
           </div>
         </div>
 
         <div class="field-group">
-          <label id="lblCrowd">Lotação (símbolo + cor)</label>
-          <div class="choice-row" role="radiogroup" aria-labelledby="lblCrowd">
+          <span id="lblCrowd" class="field-label">Lotação (símbolo + cor)</span>
+          <div class="choice-row" role="group" aria-labelledby="lblCrowd">
             <button type="button" class="crowd-chip active" data-crowd="tranquilo" aria-pressed="true">● Tranquilo</button>
             <button type="button" class="crowd-chip" data-crowd="enchendo" aria-pressed="false">▲ Enchendo</button>
             <button type="button" class="crowd-chip" data-crowd="lotado" aria-pressed="false">■ Lotado</button>
@@ -401,8 +401,8 @@
         </div>
 
         <div class="field-group">
-          <label id="lblRamp">♿ Acessibilidade do veículo (rampa / elevador PCD)</label>
-          <div class="choice-row" role="radiogroup" aria-labelledby="lblRamp">
+          <span id="lblRamp" class="field-label">♿ Acessibilidade do veículo (rampa / elevador PCD)</span>
+          <div class="choice-row" role="group" aria-labelledby="lblRamp">
             <button type="button" class="ramp-chip active" data-ramp="" aria-pressed="true">Não observei</button>
             <button type="button" class="ramp-chip" data-ramp="rampa_ok" aria-pressed="false">♿ Rampa OK</button>
             <button type="button" class="ramp-chip" data-ramp="rampa_indisponivel" aria-pressed="false">⚠️ Indisponível</button>
@@ -418,10 +418,10 @@
       </form>
 
       <!-- Operational Alert Form -->
-      <form id="alertForm" class="modal-body hidden">
+      <form id="alertForm" class="modal-body hidden" role="tabpanel" aria-labelledby="modeAlertBtn">
         <div class="field-group">
-          <label id="lblAlertKind">O que aconteceu?</label>
-          <div class="alert-kind-grid" role="radiogroup" aria-labelledby="lblAlertKind">
+          <span id="lblAlertKind" class="field-label">O que aconteceu?</span>
+          <div class="alert-kind-grid" role="group" aria-labelledby="lblAlertKind">
             <button type="button" class="alert-kind-chip active" data-kind="quebrou" aria-pressed="true">🔧 Ônibus quebrou</button>
             <button type="button" class="alert-kind-chip" data-kind="bloqueio" aria-pressed="false">🚗 Carro bloqueando a via</button>
             <button type="button" class="alert-kind-chip" data-kind="sem_circular" aria-pressed="false">⛔ Sem circular rodando</button>
@@ -458,8 +458,8 @@
       </p>
 
       <div class="a11y-section">
-        <label id="lblFontScale" class="a11y-section-label">🔤 Tamanho do texto</label>
-        <div class="font-scale-group" role="radiogroup" aria-labelledby="lblFontScale">
+        <span id="lblFontScale" class="a11y-section-label">🔤 Tamanho do texto</span>
+        <div class="font-scale-group" role="group" aria-labelledby="lblFontScale">
           <button type="button" class="scale-btn" data-scale="100" aria-pressed="true">A<small>100%</small></button>
           <button type="button" class="scale-btn" data-scale="115" aria-pressed="false">A+<small>115%</small></button>
           <button type="button" class="scale-btn" data-scale="130" aria-pressed="false">A++<small>130%</small></button>
@@ -554,7 +554,7 @@
       </div>
 
       <div class="portal-tabs" role="tablist" aria-label="Seções da conta do estudante">
-        <button id="portalTab-auth" class="portal-tab active" data-portal-tab="auth" type="button" role="tab" aria-selected="true" aria-controls="portalPane-auth">👤 Conta</button>
+        <button id="portalTab-auth" class="portal-tab active" data-portal-tab="auth" type="button" role="tab" aria-selected="true" aria-controls="portalPane-auth"><svg class="account-user-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.8 4.8-5.5 8-5.5s6.5 1.7 8 5.5"/></svg> Conta</button>
         <button id="portalTab-score" class="portal-tab" data-portal-tab="score" type="button" role="tab" aria-selected="false" aria-controls="portalPane-score">⭐ Meu Score</button>
         <button id="portalTab-rewards" class="portal-tab" data-portal-tab="rewards" type="button" role="tab" aria-selected="false" aria-controls="portalPane-rewards">🎁 Trocar Pontos</button>
       </div>
@@ -568,13 +568,13 @@
           </div>
 
           <div class="auth-mode-switch" role="tablist" aria-label="Entrar ou criar conta">
-            <button id="authModeRegisterBtn" type="button" class="seg-btn active" aria-selected="true">✨ Criar conta grátis</button>
-            <button id="authModeLoginBtn" type="button" class="seg-btn" aria-selected="false">🔑 Já tenho conta</button>
+            <button id="authModeRegisterBtn" type="button" role="tab" class="seg-btn active" aria-selected="true" aria-controls="registerForm">✨ Criar conta grátis</button>
+            <button id="authModeLoginBtn" type="button" role="tab" class="seg-btn" aria-selected="false" aria-controls="loginForm">🔑 Já tenho conta</button>
           </div>
 
           <div id="authErrorBox" class="auth-error hidden" role="alert"></div>
 
-          <form id="registerForm" class="auth-form">
+          <form id="registerForm" class="auth-form" role="tabpanel" aria-labelledby="authModeRegisterBtn">
             <div class="field-group">
               <label for="regEmail">E-mail (use @ufrpe.br para parear nome e selo institucional 🎓)</label>
               <input id="regEmail" type="email" required maxlength="96" placeholder="seunome.sobrenome@ufrpe.br" autocomplete="email" />
@@ -596,7 +596,7 @@
             <small class="muted-meta">Ao criar a conta você concorda com a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>. Enviaremos um código para confirmar seu e-mail.</small>
           </form>
 
-          <form id="loginForm" class="auth-form hidden">
+          <form id="loginForm" class="auth-form hidden" role="tabpanel" aria-labelledby="authModeLoginBtn">
             <div class="field-group">
               <label for="loginEmail">E-mail cadastrado</label>
               <input id="loginEmail" type="email" required maxlength="96" placeholder="seunome@ufrpe.br" autocomplete="email" />
@@ -756,11 +756,12 @@
       </div>
 
       <div id="shiftBar" class="shift-bar shift-bar-menu" role="region" aria-label="Turno e itinerário do Circular">
-        <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)</span>
+        <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–18h · com Zootecnia e Pesca)</span>
         <div class="shift-pills" role="group" aria-label="Selecionar visualização de turno">
-          <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–19h / após 19h)">Auto</button>
-          <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 19h)">☀️ 07h–19h</button>
-          <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · sem Zootecnia e Pesca)">🌙 19h–22h30</button>
+          <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–18h / 18h–19h / 19h–22h30)">Auto</button>
+          <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 18h · com Zootecnia e Pesca)">☀️ 07h–18h</button>
+          <button type="button" class="shift-pill" data-shift="evening" aria-pressed="false" title="Ver transição 18h às 19h (Pesca fechada às 18h · Zootecnia aberta até 19h)">🌆 18h–19h</button>
+          <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · Pesca e Zootecnia fechadas)">🌙 19h–22h30</button>
         </div>
       </div>
 
@@ -878,21 +879,7 @@
 
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script>
-    (function () {
-      const splash = document.getElementById('ondeSplash');
-      if (!splash) return;
-      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const dismiss = () => {
-        splash.classList.add('is-hidden');
-        setTimeout(() => splash.remove(), 350);
-      };
-      if (reduced) { splash.remove(); return; }
-      splash.addEventListener('click', dismiss, { once: true });
-      window.addEventListener('load', () => setTimeout(dismiss, 950), { once: true });
-      setTimeout(dismiss, 2200);
-    })();
-  </script>
+  <script src="/js/splash.js" defer></script>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script type="module" src="/js/app.js?v=15"></script>
 </body>

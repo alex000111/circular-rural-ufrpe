@@ -32,15 +32,15 @@
 
     <div id="panel" class="hidden">
       <nav class="tabs" role="tablist" aria-label="Seções do painel">
-        <button role="tab" aria-selected="true" data-tab="overview">📊 Visão geral</button>
-        <button role="tab" aria-selected="false" data-tab="reports">🚩 Relatos</button>
-        <button role="tab" aria-selected="false" data-tab="partners">🤝 Parceiros</button>
-        <button role="tab" aria-selected="false" data-tab="vouchers">🎟️ Vouchers</button>
-        <button role="tab" aria-selected="false" data-tab="blocked">⛔ Bloqueios</button>
-        <button role="tab" aria-selected="false" data-tab="backups">💾 Backups</button>
+        <button id="admTab-overview" type="button" role="tab" aria-selected="true" aria-controls="admPanel-overview" data-tab="overview">📊 Visão geral</button>
+        <button id="admTab-reports" type="button" role="tab" aria-selected="false" aria-controls="admPanel-reports" data-tab="reports">🚩 Relatos</button>
+        <button id="admTab-partners" type="button" role="tab" aria-selected="false" aria-controls="admPanel-partners" data-tab="partners">🤝 Parceiros</button>
+        <button id="admTab-vouchers" type="button" role="tab" aria-selected="false" aria-controls="admPanel-vouchers" data-tab="vouchers">🎟️ Vouchers</button>
+        <button id="admTab-blocked" type="button" role="tab" aria-selected="false" aria-controls="admPanel-blocked" data-tab="blocked">⛔ Bloqueios</button>
+        <button id="admTab-backups" type="button" role="tab" aria-selected="false" aria-controls="admPanel-backups" data-tab="backups">💾 Backups</button>
       </nav>
 
-      <section data-panel="overview">
+      <section id="admPanel-overview" role="tabpanel" aria-labelledby="admTab-overview" data-panel="overview">
         <div class="card"><h2>Agora</h2><div id="statsNow" class="stats"></div></div>
         <div class="card">
           <h2>Últimos 14 dias</h2>
@@ -50,12 +50,12 @@
         <div class="card"><h2>Top colaboradores</h2><div class="table-wrap"><table id="topTable"></table></div></div>
       </section>
 
-      <section data-panel="reports" class="hidden">
+      <section id="admPanel-reports" role="tabpanel" aria-labelledby="admTab-reports" data-panel="reports" class="hidden">
         <div class="card"><h2>Relatos ativos ("Vi o Circular")</h2><div id="sightingsList"></div></div>
         <div class="card"><h2>Alertas ativos</h2><div id="alertsList"></div></div>
       </section>
 
-      <section data-panel="partners" class="hidden">
+      <section id="admPanel-partners" role="tabpanel" aria-labelledby="admTab-partners" data-panel="partners" class="hidden">
         <div class="card">
           <h2>Novo parceiro</h2>
           <form id="partnerForm">
@@ -72,7 +72,7 @@
         <div class="card"><h2>Parceiros</h2><div id="partnersList"></div></div>
       </section>
 
-      <section data-panel="vouchers" class="hidden">
+      <section id="admPanel-vouchers" role="tabpanel" aria-labelledby="admTab-vouchers" data-panel="vouchers" class="hidden">
         <div class="card">
           <h2>Vouchers emitidos</h2>
           <label for="voucherFilter">Buscar por código ou estudante</label>
@@ -81,11 +81,11 @@
         </div>
       </section>
 
-      <section data-panel="blocked" class="hidden">
+      <section id="admPanel-blocked" role="tabpanel" aria-labelledby="admTab-blocked" data-panel="blocked" class="hidden">
         <div class="card"><h2>Aparelhos bloqueados</h2><div id="blockedList"></div></div>
       </section>
 
-      <section data-panel="backups" class="hidden">
+      <section id="admPanel-backups" role="tabpanel" aria-labelledby="admTab-backups" data-panel="backups" class="hidden">
         <div class="card">
           <h2>Backups</h2>
           <p class="muted">Um backup automático por dia (guardados por 14 dias), mais os manuais. Cada backup tem contas, pontos, vouchers e parceiros. As sessões de login não entram. <strong>O arquivo baixado contém dados pessoais dos alunos: guarde com cuidado e não compartilhe.</strong></p>
