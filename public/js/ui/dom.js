@@ -43,6 +43,7 @@ export const els = {
   legendRouteDist: $('legendRouteDist'),
   btnLocateMe: $('btnLocateMe'),
   btnRecenter: $('btnRecenter'),
+  mapContainer: $('mapContainer'),
   leafletMap: $('leafletMap'),
   schematicView: $('schematicView'),
   routeEditorCard: $('routeEditorCard'),

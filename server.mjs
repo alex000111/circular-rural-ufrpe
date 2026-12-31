@@ -37,12 +37,33 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8'
 };
 
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://vlibras.gov.br https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://vlibras.gov.br",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://vlibras.gov.br",
+  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "frame-src 'self' https://vlibras.gov.br",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'"
+].join('; ');
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
-  'X-Frame-Options': 'SAMEORIGIN'
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Content-Security-Policy': CSP_POLICY
 };
+
+function resolveCorsOrigin(reqOrigin, allowedList) {
+  if (!allowedList.size) return '*';
+  if (reqOrigin && allowedList.has(reqOrigin)) return reqOrigin;
+  return null;
+}
 
 export function createCircularServer({
   dataFile = STATE_FILE,
@@ -59,10 +80,17 @@ export function createCircularServer({
   logger = console,
   storageMode = process.env.ONDE_STORAGE || 'auto', // 'auto' (SQLite when available) | 'sqlite' | 'json'
   enableBackups = true,
+  allowedOrigins = process.env.ONDE_ALLOWED_ORIGINS || '',
   // Kept for backwards compatibility with older callers; route edits now live in the data file.
   persistRouteFile: _persistRouteFile,
   routeFile: _routeFile
 } = {}) {
+  const allowedOriginSet = new Set(
+    String(allowedOrigins || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+  );
   function resolveAdminKey() {
     if (adminKey && String(adminKey).trim()) return String(adminKey).trim();
     if (!dataFile) return `ADMIN-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
@@ -114,18 +142,38 @@ export function createCircularServer({
   }
 
   // ── Realtime (SSE) ──
+  function dropSseClient(client) {
+    if (client.keepAlive) clearInterval(client.keepAlive);
+    client.keepAlive = null;
+    sseClients.delete(client);
+  }
+
   function broadcast() {
     if (sseClients.size === 0) return;
     const full = core.snapshot(state);
     const fullPayload = `event: state\ndata: ${JSON.stringify(full)}\n\n`;
     const slimPayload = `event: state\ndata: ${JSON.stringify(core.slimSnapshot(full))}\n\n`;
     for (const client of sseClients) {
+      if (client.res.writableEnded || client.res.destroyed) {
+        dropSseClient(client);
+        continue;
+      }
+      // Drop stalled slow consumers rather than letting buffers grow unbounded.
+      if ((client.res.writableLength || 0) > 256 * 1024) {
+        dropSseClient(client);
+        try {
+          client.res.destroy();
+        } catch {
+          /* ignore */
+        }
+        continue;
+      }
       try {
         // Static parts (route geometry, stops, catalog) are only re-sent when the route changes.
         client.res.write(client.routeVersion === full.route.version ? slimPayload : fullPayload);
         client.routeVersion = full.route.version;
       } catch {
-        sseClients.delete(client);
+        dropSseClient(client);
       }
     }
   }
@@ -210,11 +258,17 @@ export function createCircularServer({
   firstBackup?.unref?.();
 
   // ── HTTP helpers ──
-  function sendJson(res, code, obj) {
+  function corsHeadersFor(req) {
+    const origin = resolveCorsOrigin(req?.headers?.origin, allowedOriginSet);
+    if (!origin) return {};
+    return origin === '*' ? { 'Access-Control-Allow-Origin': '*' } : { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
+  }
+
+  function sendJson(res, code, obj, req = null) {
     res.writeHead(code, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*',
+      ...corsHeadersFor(req),
       ...SECURITY_HEADERS
     });
     res.end(JSON.stringify(obj));
@@ -222,18 +276,24 @@ export function createCircularServer({
 
   function readJsonBody(req) {
     return new Promise((resolve, reject) => {
-      let data = '';
+      const chunks = [];
+      let totalBytes = 0;
       let tooLarge = false;
       req.on('data', chunk => {
         if (tooLarge) return;
-        data += chunk;
-        if (data.length > 64 * 1024) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > 64 * 1024) {
           tooLarge = true;
+          req.resume();
           reject(Object.assign(new Error('Payload too large'), { status: 413 }));
+          return;
         }
+        chunks.push(buf);
       });
       req.on('end', () => {
         if (tooLarge) return;
+        const data = Buffer.concat(chunks).toString('utf8');
         if (!data.trim()) return resolve({});
         try {
           resolve(JSON.parse(data));
@@ -256,7 +316,7 @@ export function createCircularServer({
   async function handleApi(req, res, url) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
+        ...corsHeadersFor(req),
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
         'Access-Control-Max-Age': '86400'
@@ -266,29 +326,28 @@ export function createCircularServer({
     }
 
     if (req.method === 'GET' && url.pathname === '/api/stream') {
-      if (sseClients.size >= 2000) return sendJson(res, 503, { error: 'Servidor cheio, tente em instantes.' });
+      if (sseClients.size >= 2000) return sendJson(res, 503, { error: 'Servidor cheio, tente em instantes.' }, req);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
-        'Access-Control-Allow-Origin': '*'
+        ...corsHeadersFor(req)
       });
       const snap = core.snapshot(state);
       res.write(`retry: 5000\nevent: state\ndata: ${JSON.stringify(snap)}\n\n`);
-      const client = { res, routeVersion: snap.route.version };
-      sseClients.add(client);
-      const keepAlive = setInterval(() => {
+      const client = { res, routeVersion: snap.route.version, keepAlive: null };
+      client.keepAlive = setInterval(() => {
         try {
           res.write(': ping\n\n');
         } catch {
-          clearInterval(keepAlive);
+          dropSseClient(client);
         }
       }, 20000);
-      req.on('close', () => {
-        clearInterval(keepAlive);
-        sseClients.delete(client);
-      });
+      client.keepAlive.unref?.();
+      sseClients.add(client);
+      req.on('close', () => dropSseClient(client));
+      res.on('error', () => dropSseClient(client));
       return;
     }
 
@@ -297,21 +356,26 @@ export function createCircularServer({
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        return sendJson(res, err.status || 400, { error: err.message });
+        return sendJson(res, err.status || 400, { error: err.message }, req);
       }
     }
 
     if (url.pathname.startsWith('/api/admin/backup')) {
-      if (!backupShelf) return sendJson(res, 501, { error: 'Backups precisam de um arquivo de dados.' });
-      if (!core.isAdminRequest(state, body)) return sendJson(res, 403, { error: 'Acesso restrito a administradores.' });
+      if (!backupShelf) return sendJson(res, 501, { error: 'Backups precisam de um arquivo de dados.' }, req);
+      const adminCheck = core.checkAdminRequest(state, body, { ip: clientIp(req) });
+      if (adminCheck.errorReply) {
+        if (adminCheck.errorReply.mutated) scheduleSave();
+        return sendJson(res, adminCheck.errorReply.status, adminCheck.errorReply.data, req);
+      }
+      if (!adminCheck.isAdmin) return sendJson(res, 403, { error: 'Acesso restrito a administradores.' }, req);
       const out = await handleBackupRoute({ path: url.pathname, body, state, shelf: backupShelf });
-      if (!out) return sendJson(res, 404, { error: 'Endpoint não encontrado.' });
+      if (!out) return sendJson(res, 404, { error: 'Endpoint não encontrado.' }, req);
       if (out.newState) {
         state = core.migrateState(out.newState);
         scheduleSave();
         broadcast();
       }
-      return sendJson(res, out.status, out.data);
+      return sendJson(res, out.status, out.data, req);
     }
 
     const result = await core.handle(state, {
@@ -331,12 +395,17 @@ export function createCircularServer({
     }
     if (result.mutated) {
       scheduleSave();
-      if (result.status < 400) broadcast();
+      if (result.publicMutated !== false && result.status < 400) broadcast();
     }
-    return sendJson(res, result.status, result.data);
+    return sendJson(res, result.status, result.data, req);
   }
 
   function serveStatic(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+      res.end('Method not allowed');
+      return;
+    }
     let relPath;
     try {
       relPath = decodeURIComponent(url.pathname);
@@ -359,17 +428,17 @@ export function createCircularServer({
         // SPA fallback only for navigation-like paths; missing assets get a real 404.
         if (path.extname(relPath)) {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
-          res.end('Not found');
+          res.end(req.method === 'HEAD' ? undefined : 'Not found');
           return;
         }
         fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, content) => {
           if (e2) {
             res.writeHead(404);
-            res.end('Not found');
+            res.end(req.method === 'HEAD' ? undefined : 'Not found');
             return;
           }
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
-          res.end(content);
+          res.end(req.method === 'HEAD' ? undefined : content);
         });
         return;
       }
@@ -379,6 +448,10 @@ export function createCircularServer({
         'Cache-Control': ['.html', '.js', '.mjs', '.css', '.webmanifest'].includes(ext) ? 'no-cache' : 'public, max-age=86400',
         ...SECURITY_HEADERS
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(fullPath).on('error', () => res.destroy()).pipe(res);
     });
   }
@@ -404,7 +477,8 @@ export function createCircularServer({
 
   server.on('close', () => {
     if (demoInterval) clearInterval(demoInterval);
-    for (const c of sseClients) {
+    for (const c of [...sseClients]) {
+      dropSseClient(c);
       try {
         c.res.end();
       } catch {

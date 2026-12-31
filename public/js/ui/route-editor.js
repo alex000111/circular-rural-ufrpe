@@ -54,7 +54,7 @@ export function renderDraftMapLayers(customPreviewPolyline = null) {
       zIndexOffset: 700,
       alt: `Arraste para mover parada ${idx + 1}: ${st.shortName}`
     }).addTo(S.map);
-    m.bindTooltip(`${idx + 1}. ${st.shortName} (arraste para ajustar)`, { direction: 'top', offset: [0, -10] });
+    m.bindTooltip(`${idx + 1}. ${escapeHtml(st.shortName)} (arraste para ajustar)`, { direction: 'top', offset: [0, -10] });
     m.on('dragend', () => {
       const pos = m.getLatLng();
       S.draftStops[idx].lat = +pos.lat.toFixed(6);
@@ -97,7 +97,7 @@ export function renderDraftList() {
       const i = Number(inp.dataset.draftName);
       S.draftStops[i].shortName = inp.value;
       S.draftStops[i].name = inp.value;
-      S.draftMarkers[i]?.setTooltipContent(`${i + 1}. ${inp.value || `Parada ${i + 1}`} (arraste para ajustar)`);
+      S.draftMarkers[i]?.setTooltipContent(`${i + 1}. ${escapeHtml(inp.value || `Parada ${i + 1}`)} (arraste para ajustar)`);
     });
   });
 

@@ -67,6 +67,8 @@ function sheetHtml(info) {
     ${deferredPrompt ? '<button id="btnInstallNow" class="btn-install" type="button">Instalar app</button>' : '<p>No Chrome, toque em <strong>⋮</strong> → <strong>Instalar app</strong> (ou <strong>Adicionar à tela inicial</strong>).</p>'}`;
 }
 
+let previousInstallFocus = null;
+
 export function openInstallGuide({ force = false } = {}) {
   const info = platformInfo();
   if (info.standalone || info.androidShell) {
@@ -75,6 +77,7 @@ export function openInstallGuide({ force = false } = {}) {
   }
   const sheet = document.getElementById('installSheet');
   if (!sheet) return false;
+  previousInstallFocus = document.activeElement;
   sheet.querySelector('.install-body').innerHTML = sheetHtml(info);
   sheet.classList.remove('hidden');
   sheet.querySelector('#btnInstallNow')?.addEventListener('click', async () => {
@@ -89,8 +92,14 @@ export function openInstallGuide({ force = false } = {}) {
 }
 
 export function closeInstallGuide(remember = true) {
-  document.getElementById('installSheet')?.classList.add('hidden');
+  const sheet = document.getElementById('installSheet');
+  if (!sheet || sheet.classList.contains('hidden')) return;
+  sheet.classList.add('hidden');
   if (remember) rememberDismiss();
+  if (previousInstallFocus && typeof previousInstallFocus.focus === 'function') {
+    previousInstallFocus.focus();
+  }
+  previousInstallFocus = null;
 }
 
 /** Shows the guide once (then every 14 days) on phones that are not using the installed app yet. */

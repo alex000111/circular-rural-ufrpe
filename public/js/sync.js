@@ -112,19 +112,19 @@ export function saveProfile(profile) {
 }
 
 export function loadMyStop() {
-  return localStorage.getItem(STORAGE_KEYS.MY_STOP) || 'cegoe';
+  try { return localStorage.getItem(STORAGE_KEYS.MY_STOP) || 'cegoe'; } catch { return 'cegoe'; }
 }
 
 export function saveMyStop(stopId) {
-  localStorage.setItem(STORAGE_KEYS.MY_STOP, stopId);
+  try { localStorage.setItem(STORAGE_KEYS.MY_STOP, stopId); } catch { /* ignore */ }
 }
 
 export function loadTheme() {
-  return localStorage.getItem(STORAGE_KEYS.THEME) || 'light';
+  try { return localStorage.getItem(STORAGE_KEYS.THEME) || 'light'; } catch { return 'light'; }
 }
 
 export function saveTheme(theme) {
-  localStorage.setItem(STORAGE_KEYS.THEME, theme);
+  try { localStorage.setItem(STORAGE_KEYS.THEME, theme); } catch { /* ignore */ }
 }
 
 export function loadAuthToken() {
@@ -222,6 +222,9 @@ export class CircularSyncClient {
     this.mode = 'connecting'; // 'live' | 'poll' | 'local'
     this.eventSource = null;
     this.pollTimer = null;
+    this.sseFallbackTimer = null;
+    this.offlineRetryTimer = null;
+    this.offlineRetries = 0;
     this.localDemoTimer = null;
     this.localDemoS = 420;
     this.viewShift = 'auto'; // per-viewer preview of the day/night route (never changes it for others)
@@ -237,6 +240,11 @@ export class CircularSyncClient {
           this.emitLocalSnapshot();
         }
       };
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        if (this.mode === 'local') this.reconnect();
+      });
     }
   }
 
@@ -323,6 +331,14 @@ export class CircularSyncClient {
   }
 
   disconnect() {
+    if (this.sseFallbackTimer) {
+      clearTimeout(this.sseFallbackTimer);
+      this.sseFallbackTimer = null;
+    }
+    if (this.offlineRetryTimer) {
+      clearTimeout(this.offlineRetryTimer);
+      this.offlineRetryTimer = null;
+    }
     if (this.eventSource) {
       try { this.eventSource.close(); } catch { /* ignore */ }
       this.eventSource = null;
@@ -330,7 +346,19 @@ export class CircularSyncClient {
     this.stopPolling();
   }
 
+  scheduleOfflineReconnect() {
+    if (this.offlineRetryTimer) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const delay = Math.min(60_000, 8_000 * 2 ** Math.min(this.offlineRetries, 3));
+    this.offlineRetries += 1;
+    this.offlineRetryTimer = setTimeout(() => {
+      this.offlineRetryTimer = null;
+      if (this.mode === 'local') this.connect();
+    }, delay);
+  }
+
   async reconnect() {
+    this.offlineRetries = 0;
     this.disconnect();
     this.setMode('connecting');
     await this.connect();
@@ -347,29 +375,44 @@ export class CircularSyncClient {
       const resp = await fetch(this.stateUrl(), { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const snapshot = await resp.json();
+      this.offlineRetries = 0;
       this.deliver(snapshot);
       this.startRealtimeOrPolling();
       this.upgradeDeviceIdIfNeeded();
     } catch {
       this.setMode('local');
       this.emitLocalSnapshot();
+      this.scheduleOfflineReconnect();
     }
   }
 
   startRealtimeOrPolling() {
+    if (this.sseFallbackTimer) {
+      clearTimeout(this.sseFallbackTimer);
+      this.sseFallbackTimer = null;
+    }
     if (typeof EventSource !== 'undefined') {
       try {
         const es = new EventSource(this.apiUrl('/api/stream'));
         let gotSse = false;
         es.addEventListener('state', ev => {
           gotSse = true;
+          if (this.sseFallbackTimer) {
+            clearTimeout(this.sseFallbackTimer);
+            this.sseFallbackTimer = null;
+          }
           this.setMode('live');
           try {
             this.deliver(JSON.parse(ev.data));
           } catch { /* ignore */ }
         });
         es.onerror = () => {
+          if (this.sseFallbackTimer) {
+            clearTimeout(this.sseFallbackTimer);
+            this.sseFallbackTimer = null;
+          }
           es.close();
+          if (this.eventSource === es) this.eventSource = null;
           if (!gotSse) {
             // Serverless hosts (e.g., Netlify Functions) fall back gracefully to fast polling
             this.startPolling();
@@ -380,9 +423,11 @@ export class CircularSyncClient {
         };
         this.eventSource = es;
         // Fallback safety if SSE doesn't open within 4s
-        setTimeout(() => {
-          if (!gotSse && this.mode === 'connecting') {
+        this.sseFallbackTimer = setTimeout(() => {
+          this.sseFallbackTimer = null;
+          if (!gotSse && this.eventSource === es && this.mode === 'connecting') {
             es.close();
+            this.eventSource = null;
             this.startPolling();
           }
         }, 4000);
@@ -468,7 +513,15 @@ export class CircularSyncClient {
   }
 
   writeLocalRaw(raw) {
-    localStorage.setItem(STORAGE_KEYS.LOCAL_STATE, JSON.stringify(raw));
+    const now = Date.now();
+    raw.sightings = (raw.sightings || []).filter(s => now - s.ts <= LIMITS.SIGHTING_TTL_MS).slice(0, 80);
+    raw.beacons = (raw.beacons || []).filter(b => now - b.lastTs <= LIMITS.BEACON_TTL_MS);
+    raw.ondePings = (raw.ondePings || []).filter(p => now - p.ts <= LIMITS.ONDE_TTL_MS).slice(-100);
+    raw.alerts = (raw.alerts || []).filter(a => now - a.ts <= LIMITS.ALERT_TTL_MS).slice(0, 40);
+    raw.feedbacks = (raw.feedbacks || []).filter(f => now - f.ts <= 35 * 60 * 1000).slice(0, 40);
+    try {
+      localStorage.setItem(STORAGE_KEYS.LOCAL_STATE, JSON.stringify(raw));
+    } catch { /* ignore QuotaExceededError / private mode */ }
     this.channel?.postMessage({ type: 'local-update' });
     this.emitLocalSnapshot();
   }
@@ -688,7 +741,8 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/sighting') {
-      const stop = prepared.stops.find(st => st.id === body.stopId) || prepared.stops[0];
+      const activePrep = getLocalActiveCtx(now).prepared;
+      const stop = activePrep.stops.find(st => st.id === body.stopId) || activePrep.stops[0];
       raw.sightings.unshift({
         id: randomId('sg'),
         stopId: stop.id,
@@ -762,7 +816,8 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/onde') {
-      const stop = prepared.stops.find(st => st.id === body.stopId) || prepared.stops[0];
+      const activePrep = getLocalActiveCtx(now).prepared;
+      const stop = activePrep.stops.find(st => st.id === body.stopId) || activePrep.stops[0];
       raw.ondePings = raw.ondePings.filter(p => p.deviceId !== profile.deviceId);
       raw.ondePings.push({
         id: randomId('on'),
@@ -778,7 +833,8 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/alert') {
-      const stop = prepared.stops.find(st => st.id === body.stopId) || null;
+      const activePrep = getLocalActiveCtx(now).prepared;
+      const stop = activePrep.stops.find(st => st.id === body.stopId) || null;
       raw.alerts.unshift({
         id: randomId('al'),
         kind: body.kind,
@@ -795,9 +851,10 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/beacon') {
+      const activePrep = getLocalActiveCtx(now).prepared;
       const prev = raw.beacons.find(b => b.deviceId === profile.deviceId && !b.demo);
       const others = raw.beacons.filter(b => b.deviceId !== profile.deviceId && !b.demo);
-      const res = validateBeaconFix(prepared, prev, body, others, now);
+      const res = validateBeaconFix(activePrep, prev, body, others, now);
       let xpEarned = 0;
       if (res.accepted) {
         raw.beacons = raw.beacons.filter(b => b.deviceId !== profile.deviceId);
@@ -924,12 +981,14 @@ export class CircularSyncClient {
         loopDistanceMeters: Math.round(prepared.length),
         typicalLoopMinutes: Number(body.typicalLoopMinutes) || 25
       };
-      localStorage.setItem(STORAGE_KEYS.LOCAL_ROUTE, JSON.stringify({
-        stops,
-        dayPolyline: localDayPoly,
-        nightPolyline: localNightPoly,
-        campus: localCampusOverride
-      }));
+      try {
+        localStorage.setItem(STORAGE_KEYS.LOCAL_ROUTE, JSON.stringify({
+          stops,
+          dayPolyline: localDayPoly,
+          nightPolyline: localNightPoly,
+          campus: localCampusOverride
+        }));
+      } catch { /* ignore QuotaExceededError */ }
       this.writeLocalRaw(raw);
       return { ok: true, snapped: dayRouted.snapped, persisted: false, stopsCount: stops.length, loopDistanceMeters: Math.round(prepared.length) };
     }

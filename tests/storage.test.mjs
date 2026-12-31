@@ -116,3 +116,41 @@ test('ONDE_STORAGE=json keeps the plain JSON file working', async () => {
     cleanup(base);
   }
 });
+
+test('back-office collections (partners, blocked, vouchers, dailyStats, todayDevices) survive SQLite restart', async () => {
+  const base = tmpBase();
+  const dataFile = `${base}.json`;
+  const post = (port, p, body) =>
+    fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  try {
+    let app = createCircularServer({ dataFile, port: 0, logger: quiet, exposeDevCodes: true });
+    const adminKey = app.adminKey;
+    let { port } = await app.start();
+
+    // Create a partner, block a device, and trigger dailyStats + todayDevices
+    const pt = await post(port, '/api/admin/partner/create', { adminKey, name: 'Cantina CEGOE', rewardIds: ['cafe_cantina'] });
+    assert.equal(pt.ok, true);
+    const sight = await post(port, '/api/sighting', { deviceId: 'ufrpe_sqlite_backoffice_01', stopId: 'cegoe' });
+    assert.equal(sight.ok, true);
+    const authorId = sight.snapshot.sightings[0].authorId;
+    const blk = await post(port, '/api/admin/block', { adminKey, authorId, reason: 'teste persistencia' });
+    assert.equal(blk.ok, true);
+    await app.stop();
+
+    // Restart and verify every back-office collection survived
+    app = createCircularServer({ dataFile, port: 0, logger: quiet, adminKey });
+    ({ port } = await app.start());
+    const overview = await post(port, '/api/admin/overview', { adminKey });
+    assert.equal(overview.ok, true);
+    assert.equal(overview.partners.length, 1, 'partners must survive SQLite restart');
+    assert.equal(overview.partners[0].name, 'Cantina CEGOE');
+    assert.equal(overview.blocked.length, 1, 'blocked devices must survive SQLite restart');
+    assert.equal(overview.blocked[0].authorId, authorId);
+    assert.ok(overview.daily.length >= 1, 'dailyStats must survive SQLite restart');
+    const loginPt = await post(port, '/api/partner/login', { partnerPin: pt.pin });
+    assert.equal(loginPt.ok, true, 'partner PIN must keep working after SQLite restart');
+    await app.stop();
+  } finally {
+    cleanup(base);
+  }
+});

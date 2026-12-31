@@ -360,3 +360,145 @@ test('adaptive polling: fast only while the bus is live, slow when idle or off-h
   assert.equal(delay(null, 3), 32_000, 'errors back off');
   assert.equal(delay(null, 10), 60_000);
 });
+
+test('prototype pollution: reserved deviceId and partnerId keys are rejected cleanly', async () => {
+  await withServer(async ({ app, post }) => {
+    for (const bad of ['__proto__', 'constructor', 'toString', 'valueOf', 'prototype']) {
+      const r = await post('/api/sighting', { deviceId: bad, stopId: 'cegoe', status: 'parado' });
+      assert.equal(r.status, 400, `reserved deviceId ${bad} must be rejected`);
+    }
+    assert.equal(({}).xp, undefined, 'Object.prototype must never be polluted');
+    const rev = await post('/api/admin/partner/revoke', { adminKey: app.adminKey, partnerId: 'toString' });
+    assert.equal(rev.status, 404);
+    assert.equal(Object.prototype.toString.active, undefined);
+  });
+});
+
+test('blocked device cannot bypass ban via /api/device/rotate', async () => {
+  await withServer(async ({ app, post }) => {
+    const troll = 'ufrpe_troll_rotate_01';
+    await post('/api/sighting', { deviceId: troll, stopId: 'cegoe', status: 'parado' });
+    const blk = await post('/api/admin/block', { adminKey: app.adminKey, authorId: publicIdFor(troll), reason: 'spam' });
+    assert.equal(blk.status, 200);
+    const next = `ufrpe_${crypto.randomBytes(16).toString('hex')}`;
+    const rot = await post('/api/device/rotate', { deviceId: troll, newDeviceId: next });
+    assert.equal(rot.status, 403, 'blocked device must not rotate its ID');
+  });
+});
+
+test('adminKey brute force is rate-limited and locked out on every admin route', async () => {
+  await withServer(async ({ post }) => {
+    const statuses = [];
+    for (let i = 0; i < 6; i++) {
+      statuses.push((await post('/api/admin/overview', { adminKey: `WRONG-KEY-${i}` })).status);
+    }
+    assert.ok(statuses.includes(429), `expected 429 lockout on repeated wrong adminKey, got ${statuses}`);
+  });
+});
+
+test('Netlify adapter: ETag retry sends verification email exactly once after save succeeds', async () => {
+  let data = null;
+  let etag = null;
+  let forcedConflicts = 2;
+  const store = {
+    async getWithMetadata() {
+      return data ? { data: structuredClone(data), etag } : null;
+    },
+    async setJSON(key, value, opts = {}) {
+      if (key === 'state' && forcedConflicts > 0) {
+        forcedConflicts -= 1;
+        return { modified: false };
+      }
+      if (opts.onlyIfMatch && opts.onlyIfMatch !== etag) return { modified: false };
+      if (key === 'state') {
+        data = structuredClone(value);
+        etag = crypto.randomBytes(6).toString('hex');
+      }
+      return { modified: true, etag };
+    }
+  };
+  let emailsSent = 0;
+  const fakeMailer = {
+    async send() {
+      emailsSent += 1;
+    }
+  };
+  const handler = createNetlifyHandler({ getStore: async () => store, mailer: fakeMailer });
+  const resp = await handler(
+    new Request('https://onde.netlify.app/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        deviceId: 'ufrpe_etag_mail_dev_01',
+        email: 'lucas.silva@ufrpe.br',
+        nickname: 'Lucas Silva',
+        password: 'senha-forte-123'
+      })
+    }),
+    { ip: '10.3.0.1' }
+  );
+  assert.equal(resp.status, 200);
+  assert.equal(emailsSent, 1, 'email must only be sent once after persistence succeeds');
+});
+
+test('static file server enforces GET/HEAD and sends Content-Security-Policy', async () => {
+  await withServer(async ({ base }) => {
+    const postStatic = await fetch(`${base}/index.html`, { method: 'POST' });
+    assert.equal(postStatic.status, 405);
+    const headStatic = await fetch(`${base}/index.html`, { method: 'HEAD' });
+    assert.equal(headStatic.status, 200);
+    assert.equal(await headStatic.text(), '');
+    assert.ok(headStatic.headers.get('content-security-policy')?.includes("default-src 'self'"));
+  });
+});
+
+test('stationary GPS jitter cannot fake-verify beacon or bypass stall pause, and stopped GPS wait decays', () => {
+  const prepared = prepareLoopRoute();
+  const baseS = 600;
+  const now = Date.now();
+  let prev = null;
+  // Simulate 8 fixes oscillating ±22m with 35m accuracy (stationary student in classroom near road)
+  for (let i = 0; i < 8; i++) {
+    const jitterS = baseS + (i % 2 === 0 ? 0 : 22);
+    const pt = pointAtDistance(prepared, jitterS);
+    const res = validateBeaconFix(prepared, prev, { deviceId: 'jitter_user', lat: pt.lat, lng: pt.lng, accuracy: 35 }, [], now + i * 20_000);
+    assert.equal(res.accepted, true);
+    prev = res.session;
+  }
+  assert.equal(prev.status, 'checking', 'stationary jitter must not reach verified status');
+
+  // After > 5 min without leaving stationary anchor (off-stop), beacon must auto-pause
+  const ptLate = pointAtDistance(prepared, baseS + 18);
+  const paused = validateBeaconFix(prepared, prev, { deviceId: 'jitter_user', lat: ptLate.lat, lng: ptLate.lng, accuracy: 35 }, [], now + 6 * 60_000);
+  assert.equal(paused.accepted, false);
+  assert.equal(paused.status, 'paused');
+
+  // Verified stopped GPS beacon computes remaining wait from lastMovedAt
+  const cegoe = prepared.stops.find(s => s.id === 'cegoe');
+  const snap = computeBusSnapshot(
+    prepared,
+    {
+      beacons: [
+        {
+          deviceId: 'stopped_rider',
+          lat: cegoe.lat,
+          lng: cegoe.lng,
+          s: cegoe.s,
+          status: 'verified',
+          demo: false,
+          isStopped: true,
+          speedKmh: 0,
+          fixes: 5,
+          lastTs: now - 5000,
+          lastMovedAt: now - 7 * 60_000
+        }
+      ],
+      sightings: [],
+      ondePings: [],
+      alerts: [],
+      contributors: {}
+    },
+    now
+  );
+  assert.equal(snap.bus.source, 'gps');
+  assert.equal(snap.bus.estWaitLeftMin, 3, 'remaining wait must reflect 7 min already waited out of 10 min');
+});

@@ -138,6 +138,7 @@ export function switchView(mode) {
   els.viewLineBtn.setAttribute('aria-selected', String(mode === 'line'));
   els.leafletMap.classList.toggle('hidden', mode !== 'map');
   els.schematicView.classList.toggle('hidden', mode !== 'line');
+  els.mapContainer?.classList.toggle('is-list-mode', mode === 'line');
   if (mode === 'map' && S.map) {
     setTimeout(() => S.map.invalidateSize(), 60);
   }

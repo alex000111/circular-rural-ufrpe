@@ -66,7 +66,8 @@ if (!loadTourDone()) {
     const anyModalOpen =
       !els.reportModal.classList.contains('hidden') ||
       !els.a11yModal.classList.contains('hidden') ||
-      !els.accountModal.classList.contains('hidden');
+      !els.accountModal.classList.contains('hidden') ||
+      !els.menuModal.classList.contains('hidden');
     if (!anyModalOpen && !loadTourDone()) {
       startTour(0);
     }

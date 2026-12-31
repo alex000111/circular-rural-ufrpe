@@ -27,6 +27,9 @@ export function setAccountState(acc) {
   renderAccountPortal();
 }
 
+const USER_ICON_SVG =
+  '<svg class="account-user-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.8 4.8-5.5 8-5.5s6.5 1.7 8 5.5"/></svg>';
+
 export function renderAccountHeader() {
   const isAdmin = Boolean(S.currentAccount?.isAdmin);
   els.btnEditRoute.classList.toggle('hidden', !isAdmin);
@@ -37,13 +40,15 @@ export function renderAccountHeader() {
     closeRouteEditor(true);
   }
   if (S.currentAccount) {
-    els.accountBtnIcon.textContent = isAdmin ? '🛡️' : S.currentAccount.isUfrpeEmail ? '🎓' : '👤';
+    if (isAdmin) els.accountBtnIcon.textContent = '🛡️';
+    else if (S.currentAccount.isUfrpeEmail) els.accountBtnIcon.textContent = '🎓';
+    else els.accountBtnIcon.innerHTML = USER_ICON_SVG;
     const first = String(S.currentAccount.nickname || 'Conta').split(' ')[0].slice(0, 12);
     els.accountBtnLabel.textContent = first;
     els.accountPtsPill.textContent = `${S.currentAccount.pointsBalance || 0} pts`;
     els.accountPtsPill.classList.remove('hidden');
   } else {
-    els.accountBtnIcon.textContent = '👤';
+    els.accountBtnIcon.innerHTML = USER_ICON_SVG;
     els.accountBtnLabel.textContent = 'Entrar';
     els.accountPtsPill.classList.add('hidden');
   }
@@ -162,7 +167,7 @@ export function renderAccountPortal() {
   const catalog = S.snapshot?.rewardsCatalog || REWARDS_CATALOG;
   const redemptions = signedIn ? (S.currentAccount.redemptions || []) : [];
 
-  els.rewardsCatalogList.innerHTML = catalog.map(r => {
+  const catalogHtml = catalog.map(r => {
     const owned = !r.repeatable && redemptions.some(x => x.rewardId === r.id);
     const canAfford = signedIn && !owned && balance >= r.cost;
     const btnText = owned
@@ -172,6 +177,9 @@ export function renderAccountPortal() {
         : balance >= r.cost
           ? 'Resgatar agora'
           : `Faltam ${r.cost - balance} pts`;
+    const noteField = r.id === 'voto_roadmap' && signedIn
+      ? `<input type="text" class="roadmap-note-input" data-roadmap-note maxlength="140" placeholder="Qual melhoria você gostaria de priorizar? (opcional)" aria-label="Sugestão de melhoria para o Onde? UFRPE" />`
+      : '';
     return `
       <div class="reward-card">
         <div class="reward-top">
@@ -185,62 +193,81 @@ export function renderAccountPortal() {
           <span class="reward-cost">${r.cost} pts</span>
         </div>
         <p class="reward-desc">${escapeHtml(r.description)}</p>
+        ${noteField}
         <div class="reward-foot">
           <span class="muted-meta">${r.repeatable ? 'Resgate ilimitado com saldo' : 'Item único de perfil'}</span>
-          <button type="button" class="btn-redeem" data-redeem-id="${r.id}" ${owned || (signedIn && !canAfford) ? 'disabled' : ''}>${btnText}</button>
+          <button type="button" class="btn-redeem" data-redeem-id="${escapeHtml(r.id)}" ${owned || (signedIn && !canAfford) ? 'disabled' : ''}>${btnText}</button>
         </div>
       </div>`;
   }).join('');
 
-  els.rewardsCatalogList.querySelectorAll('[data-redeem-id]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!S.currentAccount) {
-        switchPortalTab('auth');
-        toast('Crie ou entre na sua conta grátis para resgatar recompensas!');
-        return;
-      }
-      const rewardId = btn.dataset.redeemId;
-      let note = '';
-      if (rewardId === 'voto_roadmap') {
-        note = window.prompt('Qual melhoria você gostaria de priorizar no Onde? UFRPE?') || '';
-      }
-      const res = await sync.post('/api/rewards/redeem', { rewardId, note });
-      if (res.ok) {
-        if (res.account) setAccountState(res.account);
-        renderProfile();
-        toast(`🎉 Resgate concluído! Código: ${res.redemption?.code || 'confirmado'}`);
-      } else {
-        toast(res.error || 'Não foi possível concluir o resgate.');
-      }
+  if (els.rewardsCatalogList.dataset.lastHtml !== catalogHtml) {
+    const activeRedeem = els.rewardsCatalogList.contains(document.activeElement)
+      ? document.activeElement.getAttribute('data-redeem-id')
+      : null;
+    const draftRoadmapNote = els.rewardsCatalogList.querySelector('[data-roadmap-note]')?.value || '';
+    els.rewardsCatalogList.innerHTML = catalogHtml;
+    els.rewardsCatalogList.dataset.lastHtml = catalogHtml;
+    if (draftRoadmapNote) {
+      const inp = els.rewardsCatalogList.querySelector('[data-roadmap-note]');
+      if (inp) inp.value = draftRoadmapNote;
+    }
+    if (activeRedeem) {
+      const match = els.rewardsCatalogList.querySelector(`[data-redeem-id="${activeRedeem}"]`);
+      if (match) match.focus({ preventScroll: true });
+    }
+
+    els.rewardsCatalogList.querySelectorAll('[data-redeem-id]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!S.currentAccount) {
+          switchPortalTab('auth');
+          toast('Crie ou entre na sua conta grátis para resgatar recompensas!');
+          return;
+        }
+        const rewardId = btn.dataset.redeemId;
+        const note = rewardId === 'voto_roadmap'
+          ? (els.rewardsCatalogList.querySelector('[data-roadmap-note]')?.value || '').trim()
+          : '';
+        const res = await sync.post('/api/rewards/redeem', { rewardId, note });
+        if (res.ok) {
+          if (res.account) setAccountState(res.account);
+          renderProfile();
+          toast(`🎉 Resgate concluído! Código: ${res.redemption?.code || 'confirmado'}`);
+        } else {
+          toast(res.error || 'Não foi possível concluir o resgate.');
+        }
+      });
     });
-  });
+  }
 
-  if (redemptions.length === 0) {
-    els.myVouchersList.innerHTML = `<div class="empty-state">Nenhum resgate ainda. Colabore relatando o Circular e troque seus pontos aqui!</div>`;
-  } else {
-    els.myVouchersList.innerHTML = redemptions.map(rd => {
-      const dt = new Date(rd.redeemedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const usedAt = rd.usedAt ? new Date(rd.usedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-      const status =
-        rd.status === 'usado'
-          ? `<span class="badge badge-history">✓ Usado ${usedAt}${rd.usedByName ? ` · ${escapeHtml(rd.usedByName)}` : ''}</span>`
-          : rd.status === 'voucher_emitido'
-            ? '<span class="badge badge-gps">Disponível · mostre o código ao parceiro</span>'
-            : '';
-      return `
-        <div class="voucher-card${rd.status === 'usado' ? ' voucher-used' : ''}">
-          <div>
-            <strong style="font-size:0.82rem;">${rd.icon} ${escapeHtml(rd.title)}</strong>
-            <div class="muted-meta">${dt} · ${rd.cost} pts · ${escapeHtml(rd.tag || '')}</div>
-            ${status ? `<div style="margin-top:4px;">${status}</div>` : ''}
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span class="voucher-code">${escapeHtml(rd.code)}</span>
-            <button type="button" class="btn-chip" data-copy-voucher="${escapeHtml(rd.code)}" aria-label="Copiar código ${escapeHtml(rd.code)}">📋</button>
-          </div>
-        </div>`;
-    }).join('');
+  const vouchersHtml = redemptions.length === 0
+    ? `<div class="empty-state">Nenhum resgate ainda. Colabore relatando o Circular e troque seus pontos aqui!</div>`
+    : redemptions.map(rd => {
+        const dt = new Date(rd.redeemedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const usedAt = rd.usedAt ? new Date(rd.usedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        const status =
+          rd.status === 'usado'
+            ? `<span class="badge badge-history">✓ Usado ${usedAt}${rd.usedByName ? ` · ${escapeHtml(rd.usedByName)}` : ''}</span>`
+            : rd.status === 'voucher_emitido'
+              ? '<span class="badge badge-gps">Disponível · mostre o código ao parceiro</span>'
+              : '';
+        return `
+          <div class="voucher-card${rd.status === 'usado' ? ' voucher-used' : ''}">
+            <div>
+              <strong style="font-size:0.82rem;">${rd.icon} ${escapeHtml(rd.title)}</strong>
+              <div class="muted-meta">${dt} · ${rd.cost} pts · ${escapeHtml(rd.tag || '')}</div>
+              ${status ? `<div style="margin-top:4px;">${status}</div>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="voucher-code">${escapeHtml(rd.code)}</span>
+              <button type="button" class="btn-chip" data-copy-voucher="${escapeHtml(rd.code)}" aria-label="Copiar código ${escapeHtml(rd.code)}">📋</button>
+            </div>
+          </div>`;
+      }).join('');
 
+  if (els.myVouchersList.dataset.lastHtml !== vouchersHtml) {
+    els.myVouchersList.innerHTML = vouchersHtml;
+    els.myVouchersList.dataset.lastHtml = vouchersHtml;
     els.myVouchersList.querySelectorAll('[data-copy-voucher]').forEach(btn => {
       btn.addEventListener('click', () => {
         const code = btn.dataset.copyVoucher;

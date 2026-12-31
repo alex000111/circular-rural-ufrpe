@@ -8,7 +8,7 @@ import { getA11yPrefs, resetA11yPrefs, speakPortuguese } from '../a11y.js';
 import { loadProfile, saveAuthToken, saveProfile, saveServerUrl } from '../sync.js';
 import { closeAccountModal, openAccountModal, setAccountState, setAuthFormMode, showAuthError, switchPortalTab } from './account.js';
 import { activateTab, bindTablistArrows, closeA11yModal, closeMenuModal, closeReportModal, openA11yModal, openMenuModal, openReportModal, setModalMode, shareToWhatsApp, syncServerUrlUI } from './actions.js';
-import { locateNearestStop, startBeacon, stopBeacon } from './beacon.js';
+import { locateNearestStop, restartBeaconWatch, startBeacon, stopBeacon } from './beacon.js';
 import { sync } from './context.js';
 import { els } from './dom.js';
 import { applyTheme, speakCurrentStatus, syncA11yControlsUI, toast, updateA11y } from './helpers.js';
@@ -509,6 +509,7 @@ export function bindEvents() {
   els.btnBeaconEco.addEventListener('click', () => {
     S.beaconManualEco = !S.beaconManualEco;
     updateBeaconPowerUI();
+    restartBeaconWatch();
     toast(S.beaconManualEco
       ? 'Modo Economia de Bateria ativado no GPS (envio a cada 25s).'
       : 'GPS adaptativo padrão restaurado.');

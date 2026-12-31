@@ -49,7 +49,8 @@ export function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function getRouteStrokeColor() {
@@ -131,6 +132,10 @@ export function syncA11yControlsUI() {
   const prefs = getA11yPrefs();
   const activeCount = countActiveA11y(prefs);
   els.a11yCountBadge.textContent = String(activeCount);
+  els.a11yCountBadge.setAttribute(
+    'aria-label',
+    `${activeCount} ${activeCount === 1 ? 'opção de acessibilidade ativa' : 'opções de acessibilidade ativas'}`
+  );
   els.a11yCountBadge.classList.toggle('hidden', activeCount === 0);
 
   document.querySelectorAll('.scale-btn').forEach(btn => {
@@ -196,15 +201,15 @@ export function populateSelectors() {
   els.legendRouteDist.textContent = `Rota Circular (${km} km)`;
 
   els.myStopSelect.innerHTML = S.activeStops.map(
-    st => `<option value="${st.id}">${st.order}. ${escapeHtml(st.shortName)}</option>`
+    st => `<option value="${escapeHtml(st.id)}">${st.order}. ${escapeHtml(st.shortName)}</option>`
   ).join('');
   els.myStopSelect.value = S.myStopId;
 
   els.alertStopSelect.innerHTML =
     `<option value="">Todo o campus (Dois Irmãos)</option>` +
-    S.activeStops.map(st => `<option value="${st.id}">${st.order}. ${escapeHtml(st.shortName)}</option>`).join('');
+    S.activeStops.map(st => `<option value="${escapeHtml(st.id)}">${st.order}. ${escapeHtml(st.shortName)}</option>`).join('');
 
   els.modalStopGrid.innerHTML = S.activeStops.map(
-    st => `<button type="button" class="stop-pick-chip ${st.id === S.selectedModalStop ? 'active' : ''}" data-stop="${st.id}" aria-pressed="${st.id === S.selectedModalStop}">${st.order}. ${escapeHtml(st.shortName)}</button>`
+    st => `<button type="button" class="stop-pick-chip ${st.id === S.selectedModalStop ? 'active' : ''}" data-stop="${escapeHtml(st.id)}" aria-pressed="${st.id === S.selectedModalStop}">${st.order}. ${escapeHtml(st.shortName)}</button>`
   ).join('');
 }

@@ -4,7 +4,7 @@
 import { forwardLoopDistance, pointAtDistance } from '../../shared/geo-engine.js';
 import { UFRPE_CAMPUS } from '../../shared/ufrpe-route.js';
 import { getA11yPrefs } from '../a11y.js';
-import { getRouteStrokeColor, toast } from './helpers.js';
+import { escapeHtml, getRouteStrokeColor, toast } from './helpers.js';
 import { addDraftStop } from './route-editor.js';
 import { S } from './state.js';
 import { setMyStop, switchView } from './tour.js';
@@ -62,12 +62,12 @@ export function rebuildOfficialMapLayers() {
     for (const st of S.activeStops) {
       const icon = window.L.divIcon({
         className: '',
-        html: `<div class="stop-pin" data-pin="${st.id}">${st.order}</div>`,
+        html: `<div class="stop-pin" data-pin="${escapeHtml(st.id)}">${Number(st.order) || 0}</div>`,
         iconSize: [24, 24],
         iconAnchor: [12, 12]
       });
       const m = window.L.marker([st.lat, st.lng], { icon, alt: `Parada ${st.order}: ${st.shortName}` }).addTo(S.map);
-      m.bindTooltip(`${st.order}. ${st.shortName}`, { direction: 'top', offset: [0, -10] });
+      m.bindTooltip(`${Number(st.order) || 0}. ${escapeHtml(st.shortName)}`, { direction: 'top', offset: [0, -10] });
       m.on('click', () => {
         if (S.isEditingRoute) return;
         setMyStop(st.id);
@@ -88,7 +88,7 @@ export function rebuildOfficialMapLayers() {
         icon,
         alt: `${st.shortName}: fechado após 19h`
       }).addTo(S.map);
-      cm.bindTooltip(`${st.shortName} — 🔒 Fechado após 19h (atendido 07h–19h)`, { direction: 'top', offset: [0, -10] });
+      cm.bindTooltip(`${escapeHtml(st.shortName)} — 🔒 Fechado após 19h (atendido 07h–19h)`, { direction: 'top', offset: [0, -10] });
       cm.on('click', () => {
         toast(`${st.shortName} não é atendido após as 19h (departamento fechado).`);
       });
@@ -161,7 +161,7 @@ export function updateMap() {
     }
     const etaStr = st.etaMin == null ? 'sem sinal' : st.etaMin === 0 ? 'aqui agora!' : `~${st.etaRangeLabel || st.etaMin} min`;
     const waitStr = st.waiting > 0 ? ` · ❓${st.waiting}` : '';
-    m.setTooltipContent(`${st.order}. ${st.shortName} (${etaStr}${waitStr})`);
+    m.setTooltipContent(`${Number(st.order) || 0}. ${escapeHtml(st.shortName)} (${escapeHtml(etaStr)}${escapeHtml(waitStr)})`);
   }
 
   const bus = S.snapshot.bus;
@@ -181,6 +181,7 @@ export function updateMap() {
       : mState === 'moving'
         ? `💨 Circular em movimento → ${bus.nextStop?.shortName || 'próxima parada'}`
         : `⏳ Última posição registrada perto de ${bus.lastStop?.shortName || 'campus'}`;
+    const tooltipHtml = escapeHtml(tooltipText);
 
     if (!S.busMarker) {
       S.busMarker = window.L.marker([bus.lat, bus.lng], {
@@ -188,11 +189,11 @@ export function updateMap() {
         alt: tooltipText,
         icon: window.L.divIcon({ className: '', html, iconSize: [44, 44], iconAnchor: [22, 22] })
       }).addTo(S.map);
-      S.busMarker.bindTooltip(tooltipText, { direction: 'top', offset: [0, -18] });
+      S.busMarker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -18] });
       S.busVisualS = bus.s;
     } else {
       S.busMarker.setIcon(window.L.divIcon({ className: '', html, iconSize: [44, 44], iconAnchor: [22, 22] }));
-      S.busMarker.setTooltipContent(tooltipText);
+      S.busMarker.setTooltipContent(tooltipHtml);
       glideBusMarker(bus.s, bus.lat, bus.lng, mState);
     }
   } else if (S.busMarker) {

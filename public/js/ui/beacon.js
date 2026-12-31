@@ -41,6 +41,7 @@ if (typeof window !== 'undefined') window.ondeStopBeacon = () => stopBeacon();
 export function stopBeacon(silent = false) {
   const hadTrip = S.beaconStartedAt > 0;
   S.beaconStartedAt = 0;
+  S.lastBeaconSentAt = 0;
   if (S.beaconWatchId != null && navigator.geolocation) {
     navigator.geolocation.clearWatch(S.beaconWatchId);
     S.beaconWatchId = null;
@@ -73,26 +74,12 @@ export function initBatteryMonitor() {
   }).catch(() => {});
 }
 
-export function startBeacon() {
-  if (!navigator.geolocation) {
-    toast('Seu navegador não suporta GPS. Use o avistamento em 1 toque!');
-    return;
-  }
+function beginBeaconWatch() {
+  if (!navigator.geolocation) return;
   if (S.beaconWatchId != null) {
-    stopBeacon();
-    return;
+    navigator.geolocation.clearWatch(S.beaconWatchId);
+    S.beaconWatchId = null;
   }
-
-  S.beaconStartedAt = Date.now();
-  els.beaconPanel.classList.remove('hidden');
-  els.btnOnBoard.classList.add('is-active');
-  els.btnOnBoard.setAttribute('aria-pressed', 'true');
-  els.beaconMessage.textContent = 'Obtendo permissão de GPS para validar sua posição na rota do Circular…';
-  if (els.beaconKeepalive) els.beaconKeepalive.textContent = KEEPALIVE_TEXT;
-  keepScreenOn(true);
-  notifyNative('beacon:start');
-  updateBeaconPowerUI();
-
   const useEco = S.beaconManualEco || S.batteryLow;
   S.beaconWatchId = navigator.geolocation.watchPosition(
     async pos => {
@@ -108,6 +95,7 @@ export function startBeacon() {
       updateBeaconPowerUI();
       if (res.xpEarned) renderProfile();
       if (res.status === 'paused' || res.status === 'off_route') {
+        stopBeacon(true);
         toast(res.message);
         openPostTripPrompt('Você desceu do Circular? Avalie em 1 toque:');
       }
@@ -122,6 +110,34 @@ export function startBeacon() {
     },
     { enableHighAccuracy: !useEco, maximumAge: useEco ? 15000 : 5000, timeout: 15000 }
   );
+}
+
+export function restartBeaconWatch() {
+  if (S.beaconWatchId == null) return;
+  beginBeaconWatch();
+}
+
+export function startBeacon() {
+  if (!navigator.geolocation) {
+    toast('Seu navegador não suporta GPS. Use o avistamento em 1 toque!');
+    return;
+  }
+  if (S.beaconWatchId != null) {
+    stopBeacon();
+    return;
+  }
+
+  S.beaconStartedAt = Date.now();
+  S.lastBeaconSentAt = 0;
+  els.beaconPanel.classList.remove('hidden');
+  els.btnOnBoard.classList.add('is-active');
+  els.btnOnBoard.setAttribute('aria-pressed', 'true');
+  els.beaconMessage.textContent = 'Obtendo permissão de GPS para validar sua posição na rota do Circular…';
+  if (els.beaconKeepalive) els.beaconKeepalive.textContent = KEEPALIVE_TEXT;
+  keepScreenOn(true);
+  notifyNative('beacon:start');
+  updateBeaconPowerUI();
+  beginBeaconWatch();
 }
 
 export function locateNearestStop() {

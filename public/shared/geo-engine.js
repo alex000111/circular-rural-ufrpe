@@ -583,7 +583,8 @@ export function prepareLoopRoute(polyline = UFRPE_LOOP_POLYLINE, stops = UFRPE_S
         best = { dist: d, s: candidateS };
       }
     }
-    const s = idx === 0 ? 0 : Math.max(minAllowedS, best.s);
+    const rawS = best.dist < Infinity ? best.s : minAllowedS;
+    const s = idx === 0 ? (rawS > length - 40 ? 0 : rawS) : Math.max(minAllowedS, rawS);
     minAllowedS = s;
     return { ...stop, s: Math.round(s) };
   });
@@ -791,10 +792,15 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
   let dtSec = 0;
   let progressM = prevSession?.progressM || 0;
   let lastMovedAt = prevSession?.lastMovedAt || nowMs;
+  let anchorLat = prevSession?.anchorLat ?? prevSession?.rawLat ?? lat;
+  let anchorLng = prevSession?.anchorLng ?? prevSession?.rawLng ?? lng;
+  let highWaterS = prevSession?.highWaterS ?? prevSession?.s ?? proj.s;
 
   if (prevSession && prevSession.lastTs && nowMs > prevSession.lastTs) {
     dtSec = Math.max(1, (nowMs - prevSession.lastTs) / 1000);
-    const rawJumpM = haversineMetres(prevSession.lat, prevSession.lng, lat, lng);
+    const prevRawLat = prevSession.rawLat ?? prevSession.lat;
+    const prevRawLng = prevSession.rawLng ?? prevSession.lng;
+    const rawJumpM = haversineMetres(prevRawLat, prevRawLng, lat, lng);
     speedKmh = (rawJumpM / dtSec) * 3.6;
 
     if (!demo && speedKmh > LIMITS.MAX_SPEED_KMH && rawJumpM > 80) {
@@ -803,15 +809,6 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
         status: 'jump',
         message: 'Salto de GPS irreal detectado e ignorado para proteger o mapa.'
       };
-    }
-
-    const fwdM = forwardLoopDistance(prepared.length, prevSession.s, proj.s);
-    // Forward movement along loop (ignore small jitter or wraparound > half loop)
-    if (fwdM > 5 && fwdM < prepared.length * 0.45) {
-      progressM += fwdM;
-    }
-    if (rawJumpM >= LIMITS.STALL_RADIUS_M) {
-      lastMovedAt = nowMs;
     }
   }
 
@@ -822,6 +819,24 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
   const effectiveS = kalman ? Math.round(kalman.s) : proj.s;
   const smoothPt = kalman ? pointAtDistance(prepared, effectiveS) : { lat: proj.snappedLat, lng: proj.snappedLng };
   const effectiveSpeedKmh = kalman && prevSession ? Math.max(speedKmh * 0.35, kalman.v * 3.6) : speedKmh;
+
+  if (prevSession && prevSession.lastTs && nowMs > prevSession.lastTs) {
+    // Measure stall against a stationary anchor and scale threshold by GPS accuracy so stationary jitter cannot reset lastMovedAt
+    const anchorDistM = haversineMetres(anchorLat, anchorLng, lat, lng);
+    const moveThresholdM = Math.max(LIMITS.STALL_RADIUS_M, Math.min(accuracy * 0.75, 40));
+    if (anchorDistM >= moveThresholdM) {
+      lastMovedAt = nowMs;
+      anchorLat = lat;
+      anchorLng = lng;
+    }
+
+    // Track monotonic net forward progress on the Kalman-filtered route position (prevents back-and-forth jitter farming)
+    const netFwdM = forwardLoopDistance(prepared.length, highWaterS, effectiveS);
+    if (netFwdM > 5 && netFwdM < prepared.length * 0.45) {
+      progressM += netFwdM;
+      highWaterS = effectiveS;
+    }
+  }
 
   // Auto-pause if stalled: allow up to 12 min while parked at a UFRPE stop (since the Circular waits ~10 min),
   // and 5 min if stalled far from any stop (student likely got off)
@@ -869,6 +884,9 @@ export function validateBeaconFix(prepared, prevSession, fix, otherActiveBeacons
     lng: smoothPt.lng,
     rawLat: lat,
     rawLng: lng,
+    anchorLat,
+    anchorLng,
+    highWaterS,
     s: effectiveS,
     rawS: proj.s,
     kalman,
@@ -918,21 +936,22 @@ export function estimateTravelMinutes(
   if (distM < 30) return Math.max(0, Math.round(extraWaitMin));
 
   // Typical rolling speed on internal campus roads (~15 km/h = 250 m/min) + realistic stop dwell
-  const rollingSpeedMPerMin = 250 / factor;
+  const baseRollingSpeedMPerMin = 250;
+  const rollingSpeedMPerMin = baseRollingSpeedMPerMin / factor;
   let minutes = distM / rollingSpeedMPerMin + Math.max(0, extraWaitMin);
 
-  // Count intermediate stops strictly between current position and destination stop
+  // Count intermediate stops strictly between current position and destination stop (apply traffic factor only once)
   const avgPerStopWait = Math.max(
     2.5,
     Math.min(
       LIMITS.DEFAULT_STOP_WAIT_MIN,
-      ((typicalLoopMinutes || 45) - length / rollingSpeedMPerMin) / Math.max(1, stops.length)
+      ((typicalLoopMinutes || 45) - length / baseRollingSpeedMPerMin) / Math.max(1, stops.length)
     )
   );
   for (const st of stops) {
     const dToStop = forwardLoopDistance(length, sFrom, st.s);
     if (dToStop > 35 && dToStop < distM - 25) {
-      minutes += (st.longStop ? Math.max(avgPerStopWait, 5) : avgPerStopWait) * factor;
+      minutes += st.longStop ? Math.max(avgPerStopWait, 5) : avgPerStopWait;
     }
   }
   return Math.max(1, Math.round(minutes));
@@ -1037,12 +1056,13 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
     const next = findNextStop(prepared, primary.s);
     const last = findLastStop(prepared, primary.s);
     const isStopped = Boolean(primary.isStopped || (primary.speedKmh || 0) < LIMITS.MIN_VERIFY_SPEED_KMH);
+    const waitedMin = primary.lastMovedAt ? Math.max(0, (nowMs - primary.lastMovedAt) / 60000) : stopWaitMin / 2;
     bus = {
       source: 'gps',
       isDemo: false,
       movementState: isStopped ? 'stopped' : 'moving',
       movementLabel: isStopped ? '🅿️ Parado no ponto' : '💨 Em movimento',
-      estWaitLeftMin: isStopped ? Math.max(1, Math.round(stopWaitMin / 2)) : 0,
+      estWaitLeftMin: isStopped ? Math.max(1, Math.round(stopWaitMin - waitedMin)) : 0,
       lat: pt.lat,
       lng: pt.lng,
       s: primary.s,

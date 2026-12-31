@@ -11,6 +11,32 @@ import { alertMeta, escapeHtml, formatAge, myPublicId, toast } from './helpers.j
 import { S, dismissedWazePrompts } from './state.js';
 import { setMyStop } from './tour.js';
 
+// Skip redundant innerHTML updates (preserving keyboard/screen-reader focus across 8–15 s polls)
+// and restore focus to the matching interactive element when content actually changes.
+const FOCUS_ATTRS = ['data-sch-stop', 'data-select-stop', 'data-quick-saw', 'data-confirm-id', 'data-dismiss-id'];
+function updateHtmlPreservingFocus(container, html) {
+  if (!container || container.dataset.lastHtml === html) return false;
+  let focusKey = null;
+  const active = document.activeElement;
+  if (active && container.contains(active)) {
+    for (const attr of FOCUS_ATTRS) {
+      const val = active.getAttribute(attr);
+      if (val != null) {
+        focusKey = { attr, val };
+        break;
+      }
+    }
+  }
+  container.innerHTML = html;
+  container.dataset.lastHtml = html;
+  if (focusKey) {
+    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(focusKey.val) : focusKey.val.replace(/"/g, '\\"');
+    const match = container.querySelector(`[${focusKey.attr}="${escaped}"]`);
+    if (match) match.focus({ preventScroll: true });
+  }
+  return true;
+}
+
 // =========================================================================
 // Rendering Views
 // =========================================================================
@@ -22,7 +48,7 @@ export function renderSchematic() {
     const busChip = st.isBusHere ? `<span class="badge badge-gps">🚌 Agora</span>` : '';
     const aria = `Parada ${st.order}, ${st.shortName}, ${st.etaMin == null ? 'sem estimativa' : st.etaMin === 0 ? 'Circular chegando agora' : `estimativa entre ${st.etaMinLow} e ${st.etaMinHigh} minutos`}${st.waiting > 0 ? `, ${st.waiting} aguardando` : ''}`;
     return `
-      <button type="button" class="sch-node ${st.id === S.myStopId ? 'is-mine' : ''} ${st.isBusHere ? 'is-bus' : ''}" data-sch-stop="${st.id}" aria-label="${escapeHtml(aria)}" aria-pressed="${st.id === S.myStopId}">
+      <button type="button" class="sch-node ${st.id === S.myStopId ? 'is-mine' : ''} ${st.isBusHere ? 'is-bus' : ''}" data-sch-stop="${escapeHtml(st.id)}" aria-label="${escapeHtml(aria)}" aria-pressed="${st.id === S.myStopId}">
         <span class="sch-dot" aria-hidden="true"></span>
         <div>
           <strong>${st.order}. ${escapeHtml(st.shortName)}</strong>
@@ -40,7 +66,8 @@ export function renderSchematic() {
         ${S.closedRouteStops.map(st => `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">07h–19h</span></div>`).join('')}
       </div>`
     : '';
-  els.schematicView.innerHTML = `<div class="schematic-track">${rows}</div>${closedHtml}`;
+  const html = `<div class="schematic-track">${rows}</div>${closedHtml}`;
+  if (!updateHtmlPreservingFocus(els.schematicView, html)) return;
   els.schematicView.querySelectorAll('.sch-node').forEach(node => {
     node.addEventListener('click', () => {
       setMyStop(node.dataset.schStop);
@@ -338,7 +365,7 @@ export function updateBeaconPowerUI() {
 
 export function renderStopsList() {
   if (!S.snapshot) return;
-  els.stopsList.innerHTML = S.snapshot.stops.map(st => {
+  const html = S.snapshot.stops.map(st => {
     const etaStr = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `${st.etaRangeLabel || '~' + st.etaMin}m`;
     const badges = [
       st.isBusHere ? '<span class="badge badge-gps">🚌 Agora</span>' : '',
@@ -349,7 +376,7 @@ export function renderStopsList() {
 
     return `
       <div class="stop-row ${st.id === S.myStopId ? 'is-mine' : ''} ${st.isBusHere ? 'is-bus' : ''}">
-        <button type="button" class="stop-left" data-select-stop="${st.id}" aria-pressed="${st.id === S.myStopId}" aria-label="Selecionar ${escapeHtml(st.shortName)} como minha parada">
+        <button type="button" class="stop-left" data-select-stop="${escapeHtml(st.id)}" aria-pressed="${st.id === S.myStopId}" aria-label="Selecionar ${escapeHtml(st.shortName)} como minha parada">
           <div class="stop-num" aria-hidden="true">${st.order}</div>
           <div class="stop-meta">
             <div class="stop-name">${escapeHtml(st.shortName)} ${badges}</div>
@@ -358,7 +385,7 @@ export function renderStopsList() {
         </button>
         <div class="stop-right">
           <span class="stop-eta">${etaStr}</span>
-          <button type="button" class="stop-quick-btn" data-quick-saw="${st.id}" aria-label="Marcar que vi o Circular em ${escapeHtml(st.shortName)}">Vi aqui</button>
+          <button type="button" class="stop-quick-btn" data-quick-saw="${escapeHtml(st.id)}" aria-label="Marcar que vi o Circular em ${escapeHtml(st.shortName)}">Vi aqui</button>
         </div>
       </div>`;
   }).join('') + (S.closedRouteStops.length > 0
@@ -367,6 +394,8 @@ export function renderStopsList() {
         ${S.closedRouteStops.map(st => `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">Atendido 07h–19h</span></div>`).join('')}
       </div>`
     : '');
+
+  if (!updateHtmlPreservingFocus(els.stopsList, html)) return;
 
   els.stopsList.querySelectorAll('[data-select-stop]').forEach(el => {
     el.addEventListener('click', () => {
@@ -407,11 +436,14 @@ export function renderFeed() {
   els.feedCount.textContent = String(items.length);
 
   if (items.length === 0) {
-    els.feedList.innerHTML = `<div class="empty-state">Nenhum evento nos últimos minutos.<br/>Use <strong>"Vi o Circular!"</strong> ou <strong>"Simular"</strong> no topo para testar o fluxo completo.</div>`;
+    updateHtmlPreservingFocus(
+      els.feedList,
+      `<div class="empty-state">Nenhum evento nos últimos minutos.<br/>Use <strong>"Vi o Circular!"</strong> ou <strong>"Simular"</strong> no topo para testar o fluxo completo.</div>`
+    );
     return;
   }
 
-  els.feedList.innerHTML = items.map(item => {
+  const html = items.map(item => {
     const age = formatAge(Math.round((S.snapshot.now - item.ts) / 1000));
     if (item.type === 'sighting') {
       const s = item.data;
@@ -431,10 +463,10 @@ export function renderFeed() {
             <span class="muted-meta">por ${escapeHtml(s.nickname)} ${s.crowding ? '· ' + crowdAccessibleLabel(s.crowding) : ''}${rampText}</span>
             <div class="feed-vote-btns">
               ${canConfirm
-                ? `<button type="button" class="stop-quick-btn" data-confirm-id="${s.id}">👍 ${confCount}</button>`
+                ? `<button type="button" class="stop-quick-btn" data-confirm-id="${escapeHtml(s.id)}">👍 ${confCount}</button>`
                 : `<span class="badge badge-gps">✓ ${confCount}</span>`}
               ${canDismiss
-                ? `<button type="button" class="stop-quick-btn btn-mini-dismiss" data-dismiss-id="${s.id}">💨 Já saiu${dismCount ? ` (${dismCount})` : ''}</button>`
+                ? `<button type="button" class="stop-quick-btn btn-mini-dismiss" data-dismiss-id="${escapeHtml(s.id)}">💨 Já saiu${dismCount ? ` (${dismCount})` : ''}</button>`
                 : `<span class="badge badge-sight">💨 ${dismCount}</span>`}
             </div>
           </div>
@@ -462,12 +494,9 @@ export function renderFeed() {
         </div>
         <span class="muted-meta">${escapeHtml(o.nickname)} está aguardando nesta parada</span>
       </div>`;
-  }).join('') + (S.closedRouteStops.length > 0
-    ? `<div class="closed-stops-box">
-        <div class="closed-stops-title">🔒 Departamentos fechados após 19h (sem Circular à noite)</div>
-        ${S.closedRouteStops.map(st => `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">Atendido 07h–19h</span></div>`).join('')}
-      </div>`
-    : '');
+  }).join('');
+
+  if (!updateHtmlPreservingFocus(els.feedList, html)) return;
 
   els.feedList.querySelectorAll('[data-confirm-id]').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -520,20 +549,22 @@ export function renderProfile() {
 
   if (!S.snapshot) return;
   const lb = S.snapshot.leaderboard || [];
-  if (lb.length === 0) {
-    els.leaderboardList.innerHTML = `<div class="empty-state">Seja o primeiro Olheiro da Rural no ranking hoje!</div>`;
-    return;
-  }
-  els.leaderboardList.innerHTML = lb.map(item => {
-    const badgesStr = (item.badges || []).length
-      ? ` <span class="muted-meta">${item.badges.map(b => escapeHtml(b)).join(' ')}</span>`
-      : '';
-    return `
-      <div class="lb-row">
-        <div><strong>#${item.rank}</strong> ${item.level.badge} ${escapeHtml(item.nickname)}${badgesStr}</div>
-        <div class="xp-pill">${item.xp} XP</div>
-      </div>`;
-  }).join('');
+  const lbHtml = lb.length === 0
+    ? `<div class="empty-state">Seja o primeiro Olheiro da Rural no ranking hoje!</div>`
+    : lb.map(item => {
+        const badgesStr = (item.badges || []).length
+          ? ` <span class="muted-meta">${item.badges.map(b => escapeHtml(b)).join(' ')}</span>`
+          : '';
+        return `
+          <div class="lb-row">
+            <div><strong>#${item.rank}</strong> ${item.level.badge} ${escapeHtml(item.nickname)}${badgesStr}</div>
+            <div class="xp-pill">${item.xp} XP</div>
+          </div>`;
+      }).join('');
+  updateHtmlPreservingFocus(els.leaderboardList, lbHtml);
 
-  renderAccountPortal();
+  // Only re-render the Account portal when its modal is actually open (avoids unnecessary DOM churn)
+  if (!els.accountModal?.classList.contains('hidden')) {
+    renderAccountPortal();
+  }
 }
