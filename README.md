@@ -8,8 +8,9 @@ Aplicação web instalável (**PWA**) e aplicativo **Android nativo (`.apk`)** d
 
 - **Interface minimalista mobile-first (Android / iOS):** cabeçalho fino de 1 linha (`56 px`), controles flutuantes sobre o mapa, menu compacto `☰`, barra fixa no polegar para as 3 ações principais (`Onde?`, `Vi o Circular!`, `Estou nele`) e zero estouro lateral.
 - **Traçado 100% interno do Campus Dois Irmãos (grafo viário offline da UFRPE):**
-  - **☀️ Rota Diurna (`07:00–19:00` · 10 paradas · ~4,7 km):** Zootecnia → CEGOE → reta da Praça do CEGOE → Física e Matemática → Reitoria → Biblioteca Central → Agricultora → Veterinária → Biblioteca Setorial → contorno completo atrás da Pesca → CEAGRI II → Prefeitura do Campus → Rua Esperança → Transrural → oeste do DLCH → estacionamento P → CENAPESQ → CEGOE → Zootecnia.
-  - **🌙 Rota Noturna (`19:00–22:30` · 8 paradas · ~3,2 km):** alternância automática às **19:00** (horário de Recife), removendo Zootecnia e Pesca (`🔒` fechados) e mantendo **Prefeitura do Campus**.
+  - **☀️ Rota Diurna (`07:00–18:00` · 11 paradas · ~4,9 km):** Zootecnia → CEGOE → reta da Praça do CEGOE → Física e Matemática → Reitoria → Biblioteca Central → Agricultora → Veterinária → Biblioteca Setorial → contorno completo atrás da Pesca → CEAGRI II → Próximo Departamento de Ciência Florestal → Prefeitura do Campus → Rua Esperança → Transrural → oeste do DLCH → estacionamento P → CENAPESQ → CEGOE → Zootecnia.
+  - **🌆 Transição (`18:00–19:00` · 10 paradas · ~4,4 km):** alternância automática às **18:00** (horário de Recife), removendo o contorno de **Pesca (`🔒` fechada às 18h)** e mantendo **Zootecnia** até às 19:00.
+  - **🌙 Rota Noturna (`19:00–22:30` · 9 paradas · ~3,4 km):** alternância automática às **19:00** (horário de Recife), removendo **Pesca (`18h`) e Zootecnia (`19h`)** (`🔒` fechados) e mantendo **Ciência Florestal** e **Prefeitura do Campus**.
 - **Espera real de ~10 min + Engenharia inspirada em Uber, Waze e Google Maps (*clean-room*):**
   - **Uber:** **Filtro de Kalman 1D** no GPS, **deslize suave na curva** quando em movimento (mantendo o ícone **100% estático com selo `P`** nas esperas de ~10 min) e **faixa de ETA realista (`X–Y min`)**.
   - **Waze:** validação bilateral (**`👍 Está lá`** / **`💨 Já saiu`**) com decaimento por meia-vida, ***Trust Score* silencioso** anti-trollagem e **card contextual por proximidade (`≤ 120 m`)**.

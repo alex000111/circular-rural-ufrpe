@@ -4,6 +4,7 @@
 import {
   UFRPE_STOPS,
   UFRPE_LOOP_POLYLINE,
+  UFRPE_EVENING_POLYLINE,
   UFRPE_NIGHT_POLYLINE
 } from '../shared/ufrpe-route.js';
 import {
@@ -38,6 +39,7 @@ const STORAGE_KEYS = {
 
 let localStops = UFRPE_STOPS.map(s => ({ ...s }));
 let localDayPoly = UFRPE_LOOP_POLYLINE.map(p => [...p]);
+let localEveningPoly = (UFRPE_EVENING_POLYLINE || UFRPE_LOOP_POLYLINE).map(p => [...p]);
 let localNightPoly = (UFRPE_NIGHT_POLYLINE || UFRPE_LOOP_POLYLINE).map(p => [...p]);
 let prepared = prepareLoopRoute(localDayPoly, localStops);
 let localCampusOverride = null;
@@ -47,8 +49,25 @@ function loadLocalRouteIfAny() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.LOCAL_ROUTE) || 'null');
     if (saved?.stops?.length >= 2 && saved?.dayPolyline?.length >= 2) {
+      let migrated = false;
+      for (const st of saved.stops) {
+        if (st.id === 'pesca' && st.dayOnly && st.closesAtHour == null) {
+          st.closesAtHour = 18;
+          if (typeof st.sector === 'string') st.sector = st.sector.replace(/07h às 19h/gi, '07h às 18h');
+          migrated = true;
+        } else if (st.id === 'zootecnia' && st.dayOnly && st.closesAtHour == null) {
+          st.closesAtHour = 19;
+          migrated = true;
+        }
+      }
       localStops = saved.stops;
       localDayPoly = saved.dayPolyline;
+      if (migrated || !Array.isArray(saved.eveningPolyline)) {
+        const eveningPart = partitionStopsByShift(localStops, 'evening');
+        localEveningPoly = routeInternalCampusLoop(eveningPart.activeStops).polyline;
+      } else {
+        localEveningPoly = saved.eveningPolyline;
+      }
       localNightPoly = saved.nightPolyline || saved.dayPolyline;
       prepared = prepareLoopRoute(localDayPoly, localStops);
       localCampusOverride = saved.campus || null;
@@ -59,9 +78,9 @@ loadLocalRouteIfAny();
 
 function getLocalActiveCtx(now = Date.now()) {
   const clock = recifeClock(now);
-  const shift = localShiftMode === 'day' || localShiftMode === 'night' ? localShiftMode : clock.autoShift;
+  const shift = ['day', 'evening', 'night'].includes(localShiftMode) ? localShiftMode : clock.autoShift;
   const part = partitionStopsByShift(localStops, shift);
-  const poly = shift === 'night' ? localNightPoly : localDayPoly;
+  const poly = shift === 'night' ? localNightPoly : shift === 'evening' ? localEveningPoly : localDayPoly;
   return {
     shift,
     prepared: prepareLoopRoute(poly, part.activeStops),
@@ -545,9 +564,9 @@ export class CircularSyncClient {
     const accountToken = loadAuthToken();
     const body = { deviceId: profile.deviceId, nickname: profile.nickname, accountToken: accountToken || undefined, ...payload };
 
-    // Day/night preview is personal: it only changes what THIS viewer sees.
+    // Day/evening/night preview is personal: it only changes what THIS viewer sees.
     if (endpoint === '/api/shift' && this.mode !== 'local') {
-      this.viewShift = ['auto', 'day', 'night'].includes(body.mode) ? body.mode : 'auto';
+      this.viewShift = ['auto', 'day', 'evening', 'night'].includes(body.mode) ? body.mode : 'auto';
       await this.refreshFull();
       return { ok: true, mode: this.viewShift };
     }
@@ -933,7 +952,7 @@ export class CircularSyncClient {
     }
 
     if (endpoint === '/api/shift') {
-      localShiftMode = ['auto', 'day', 'night'].includes(body.mode) ? body.mode : 'auto';
+      localShiftMode = ['auto', 'day', 'evening', 'night'].includes(body.mode) ? body.mode : 'auto';
       this.emitLocalSnapshot();
       return { ok: true, mode: localShiftMode };
     }
@@ -967,14 +986,18 @@ export class CircularSyncClient {
         lng: +Number(st.lng).toFixed(6),
         dwellMin: st.longStop ? 2.5 : 1.3,
         longStop: Boolean(st.longStop),
-        dayOnly: Boolean(st.dayOnly)
+        dayOnly: Boolean(st.dayOnly || st.closesAtHour != null),
+        ...(st.closesAtHour != null ? { closesAtHour: Number(st.closesAtHour) } : {})
       }));
       if (stops.length < 2) return { ok: false, error: 'Marque pelo menos 2 paradas.' };
       const dayRouted = routeInternalCampusLoop(stops);
+      const eveningPart = partitionStopsByShift(stops, 'evening');
+      const eveningRouted = routeInternalCampusLoop(eveningPart.activeStops);
       const nightPart = partitionStopsByShift(stops, 'night');
       const nightRouted = routeInternalCampusLoop(nightPart.activeStops);
       localStops = stops;
       localDayPoly = dayRouted.polyline;
+      localEveningPoly = eveningRouted.polyline;
       localNightPoly = nightRouted.polyline;
       prepared = prepareLoopRoute(localDayPoly, localStops);
       localCampusOverride = {
@@ -985,6 +1008,7 @@ export class CircularSyncClient {
         localStorage.setItem(STORAGE_KEYS.LOCAL_ROUTE, JSON.stringify({
           stops,
           dayPolyline: localDayPoly,
+          eveningPolyline: localEveningPoly,
           nightPolyline: localNightPoly,
           campus: localCampusOverride
         }));

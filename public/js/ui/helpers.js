@@ -71,7 +71,7 @@ export function refreshMapColors() {
 
 // Keep active stops & polyline synchronized when route is updated live
 export function computeRouteSignature(stops, poly, closed, shift) {
-  const stSig = (stops || []).map(s => `${s.id}:${s.shortName}:${s.lat}:${s.lng}:${s.longStop}:${s.dayOnly}`).join('|');
+  const stSig = (stops || []).map(s => `${s.id}:${s.shortName}:${s.lat}:${s.lng}:${s.longStop}:${s.dayOnly}:${s.closesAtHour || ''}`).join('|');
   const clSig = (closed || []).map(s => s.id).join(',');
   const pLen = poly?.length || 0;
   return `${shift || 'day'}@${stSig}#${pLen}#${clSig}`;
@@ -100,7 +100,8 @@ export function syncRouteFromSnapshot(snap) {
     lng: s.lng,
     dwellMin: s.dwellMin || (s.longStop ? 2.5 : 1.3),
     longStop: Boolean(s.longStop),
-    dayOnly: Boolean(s.dayOnly)
+    dayOnly: Boolean(s.dayOnly),
+    ...(s.closesAtHour != null ? { closesAtHour: Number(s.closesAtHour) } : {})
   }));
   S.activePolyline = poly.map(p => [...p]);
   S.prepared = prepareLoopRoute(S.activePolyline, S.activeStops);

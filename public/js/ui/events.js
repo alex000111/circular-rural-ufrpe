@@ -29,17 +29,19 @@ export function bindEvents() {
     });
   });
 
-  // Shift switcher ('auto' | 'day' | 'night')
+  // Shift switcher ('auto' | 'day' | 'evening' | 'night')
   document.querySelectorAll('.shift-pill').forEach(btn => {
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.shift;
       const res = await sync.post('/api/shift', { mode });
       if (res.ok) {
         const msg = mode === 'night'
-          ? 'Visualizando Rota Noturna (após 19h · sem Zootecnia e Pesca).'
-          : mode === 'day'
-            ? 'Visualizando Rota Diurna completa (07h–19h · com Zootecnia e Pesca).'
-            : 'Modo automático ativado pelo horário de Recife.';
+          ? 'Visualizando Rota Noturna (19h–22h30 · Pesca e Zootecnia fechadas).'
+          : mode === 'evening'
+            ? 'Visualizando Transição 18h–19h (Pesca fechada às 18h · Zootecnia aberta até 19h).'
+            : mode === 'day'
+              ? 'Visualizando Rota Diurna completa (07h–18h · com Zootecnia e Pesca).'
+              : 'Modo automático ativado pelo horário de Recife.';
         toast(msg);
       }
     });

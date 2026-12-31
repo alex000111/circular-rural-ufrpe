@@ -89,12 +89,12 @@
         </div>
 
         <p class="sr-only">
-          O mapa interativo exibe o trajeto circular interno na UFRPE Dois Irmãos (4,7 km diurno / 3,2 km noturno). Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
+          O mapa interativo exibe o trajeto circular interno na UFRPE Dois Irmãos (4,9 km diurno / 4,4 km das 18h às 19h / 3,4 km noturno). Para navegação otimizada por teclado e leitor de tela, selecione a aba Linha Rápida ou consulte a lista Paradas abaixo.
         </p>
 
         <div id="mapContainer" class="map-stage">
           <div id="leafletMap" class="leaflet-canvas" role="region" aria-label="Mapa interativo do Campus Dois Irmãos da UFRPE"></div>
-          <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as 10 paradas do Circular"></div>
+          <div id="schematicView" class="schematic-canvas hidden" role="region" aria-label="Linha rápida acessível com as paradas do Circular"></div>
 
           <!-- Floating Top Pill Bar over Map (minimalist Google Maps / Uber style) -->
           <div class="map-float-top">
@@ -102,8 +102,8 @@
               <button id="viewMapBtn" class="seg-btn active" type="button" role="tab" aria-selected="true" aria-controls="leafletMap">🗺️ Mapa</button>
               <button id="viewLineBtn" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="schematicView">⚡ Lista</button>
             </div>
-            <button id="btnShiftChip" class="map-shift-chip" type="button" title="Ver ou alternar turno diurno/noturno no menu">
-              <span id="shiftChipText">☀️ 07h–19h</span>
+            <button id="btnShiftChip" class="map-shift-chip" type="button" title="Ver ou alternar turno (07h–18h / 18h–19h / 19h–22h30) no menu">
+              <span id="shiftChipText">☀️ 07h–18h</span>
             </button>
           </div>
 
@@ -115,7 +115,7 @@
 
           <!-- Floating Legend -->
           <div class="map-legend" aria-hidden="true">
-            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Rota (4,7 km)</span></span>
+            <span><i class="swatch swatch-route"></i> <span id="legendRouteDist">Rota (4,9 km)</span></span>
             <span><i class="swatch swatch-bus"></i> Circular</span>
             <span><i class="swatch swatch-onde"></i> "Onde?"</span>
           </div>
@@ -756,11 +756,12 @@
       </div>
 
       <div id="shiftBar" class="shift-bar shift-bar-menu" role="region" aria-label="Turno e itinerário do Circular">
-        <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)</span>
+        <span id="shiftLabel" class="shift-label">☀️ Rota Diurna (07h–18h · com Zootecnia e Pesca)</span>
         <div class="shift-pills" role="group" aria-label="Selecionar visualização de turno">
-          <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–19h / após 19h)">Auto</button>
-          <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 19h)">☀️ 07h–19h</button>
-          <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · sem Zootecnia e Pesca)">🌙 19h–22h30</button>
+          <button type="button" class="shift-pill active" data-shift="auto" aria-pressed="true" title="Troca automática pelo horário de Recife (07h–18h / 18h–19h / 19h–22h30)">Auto</button>
+          <button type="button" class="shift-pill" data-shift="day" aria-pressed="false" title="Ver rota diurna completa (07h às 18h · com Zootecnia e Pesca)">☀️ 07h–18h</button>
+          <button type="button" class="shift-pill" data-shift="evening" aria-pressed="false" title="Ver transição 18h às 19h (Pesca fechada às 18h · Zootecnia aberta até 19h)">🌆 18h–19h</button>
+          <button type="button" class="shift-pill" data-shift="night" aria-pressed="false" title="Ver rota noturna (19h às 22h30 · Pesca e Zootecnia fechadas)">🌙 19h–22h30</button>
         </div>
       </div>
 

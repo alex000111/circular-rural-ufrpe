@@ -1,7 +1,7 @@
 // Onde? — Circular UFRPE · Rendering of status card, stops, feed, leaderboard and prompts
 // (split from the original single-file app.js; see public/js/app.js for boot order)
 
-import { haversineMetres, levelForXp } from '../../shared/geo-engine.js';
+import { haversineMetres, levelForXp, stopClosingHour } from '../../shared/geo-engine.js';
 import { crowdAccessibleLabel, getA11yPrefs, rampAccessibilityLabel } from '../a11y.js';
 import { loadProfile } from '../sync.js';
 import { renderAccountPortal } from './account.js';
@@ -60,10 +60,16 @@ export function renderSchematic() {
         </div>
       </button>`;
   }).join('');
+  const closedTitle = S.snapshot?.schedule?.shift === 'evening'
+    ? '🔒 Sem atendimento após 18h (Pesca fecha às 18h · Zootecnia às 19h)'
+    : '🔒 Sem atendimento agora (Pesca fecha às 18h · Zootecnia às 19h)';
   const closedHtml = S.closedRouteStops.length > 0
     ? `<div class="closed-stops-box">
-        <div class="closed-stops-title">🔒 Sem atendimento após 19h (departamentos fechados)</div>
-        ${S.closedRouteStops.map(st => `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">07h–19h</span></div>`).join('')}
+        <div class="closed-stops-title">${closedTitle}</div>
+        ${S.closedRouteStops.map(st => {
+          const closeH = stopClosingHour(st) || 19;
+          return `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">07h–${closeH}h</span></div>`;
+        }).join('')}
       </div>`
     : '';
   const html = `<div class="schematic-track">${rows}</div>${closedHtml}`;
@@ -81,13 +87,16 @@ export function renderShiftBar() {
   if (!S.snapshot?.schedule) return;
   const sched = S.snapshot.schedule;
   const isNight = sched.shift === 'night';
+  const isEvening = sched.shift === 'evening';
   els.shiftBar.classList.toggle('is-night', isNight);
+  els.shiftBar.classList.toggle('is-evening', isEvening);
   const modeNote = sched.mode === 'auto' ? ` · Agora ${S.snapshot.clock.hhmm}` : ' · Manual';
   els.shiftLabel.textContent = `${sched.label}${modeNote}`;
   if (els.shiftChipText) {
-    els.shiftChipText.textContent = isNight ? `🌙 19h–22h30` : `☀️ 07h–19h`;
+    els.shiftChipText.textContent = isNight ? '🌙 19h–22h30' : isEvening ? '🌆 18h–19h' : '☀️ 07h–18h';
   }
   els.btnShiftChip?.classList.toggle('is-night', isNight);
+  els.btnShiftChip?.classList.toggle('is-evening', isEvening);
   document.querySelectorAll('.shift-pill').forEach(btn => {
     const active = btn.dataset.shift === (sched.mode || 'auto');
     btn.classList.toggle('active', active);
@@ -367,9 +376,10 @@ export function renderStopsList() {
   if (!S.snapshot) return;
   const html = S.snapshot.stops.map(st => {
     const etaStr = st.etaMin == null ? '--' : st.etaMin === 0 ? 'AQUI' : `${st.etaRangeLabel || '~' + st.etaMin}m`;
+    const closeH = stopClosingHour(st);
     const badges = [
       st.isBusHere ? '<span class="badge badge-gps">🚌 Agora</span>' : '',
-      st.dayOnly ? '<span class="badge badge-neutral">☀️ 07h–19h</span>' : '',
+      closeH ? `<span class="badge badge-neutral">☀️ 07h–${closeH}h</span>` : '',
       st.longStop ? '<span class="badge badge-neutral">Parada longa</span>' : '',
       st.waiting > 0 ? `<span class="badge badge-sight">❓ ${st.waiting}</span>` : ''
     ].filter(Boolean).join('');
@@ -390,8 +400,11 @@ export function renderStopsList() {
       </div>`;
   }).join('') + (S.closedRouteStops.length > 0
     ? `<div class="closed-stops-box">
-        <div class="closed-stops-title">🔒 Departamentos fechados após 19h (sem Circular à noite)</div>
-        ${S.closedRouteStops.map(st => `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">Atendido 07h–19h</span></div>`).join('')}
+        <div class="closed-stops-title">${S.snapshot?.schedule?.shift === 'evening' ? '🔒 Departamento fechado a partir das 18h (Zootecnia segue até 19h)' : '🔒 Departamentos fechados à noite (Pesca 18h · Zootecnia 19h)'}</div>
+        ${S.closedRouteStops.map(st => {
+          const closeH = stopClosingHour(st) || 19;
+          return `<div class="closed-stop-item"><span>${escapeHtml(st.shortName)}</span><span class="badge badge-neutral">Atendido 07h–${closeH}h</span></div>`;
+        }).join('')}
       </div>`
     : '');
 

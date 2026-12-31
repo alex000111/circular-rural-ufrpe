@@ -686,6 +686,7 @@ html, body {
 
 .shift-pills {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--surface);
   padding: 3px;
@@ -708,6 +709,11 @@ html, body {
 .shift-pill.active {
   background: var(--green-tint);
   color: var(--green);
+}
+
+.shift-bar.is-evening .shift-pill.active {
+  background: var(--amber-tint);
+  color: var(--amber);
 }
 
 .shift-bar.is-night .shift-pill.active {
@@ -982,6 +988,18 @@ html, body {
   background: rgba(17, 29, 52, 0.94);
   color: #eef4fc;
   border-color: rgba(249, 178, 51, 0.45);
+}
+
+.map-shift-chip.is-evening {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+[data-theme="dark"] .map-shift-chip.is-evening {
+  background: #3b2a10;
+  color: #fcd34d;
+  border-color: #f59e0b;
 }
 
 .map-shift-chip.is-night {

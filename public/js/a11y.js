@@ -117,6 +117,13 @@ export function buildSpokenStatus(snapshot, myStopId) {
         ? `Rota noturna ativa após 19 horas: ${closedNames} fechados.`
         : 'Rota noturna ativa após 19 horas.'
     );
+  } else if (snapshot.schedule?.shift === 'evening') {
+    const closedNames = (snapshot.schedule.closedStops || []).map(s => s.shortName).join(' e ');
+    parts.push(
+      closedNames
+        ? `Rota de transição entre 18 e 19 horas: ${closedNames} fechado a partir das 18 horas; Zootecnia segue ativa até 19 horas.`
+        : 'Rota de transição entre 18 e 19 horas.'
+    );
   }
 
   if (snapshot.activeAlert) {

@@ -1,7 +1,7 @@
 // Onde? — Circular UFRPE · Leaflet map: route, stops, bus marker and user location
 // (split from the original single-file app.js; see public/js/app.js for boot order)
 
-import { forwardLoopDistance, pointAtDistance } from '../../shared/geo-engine.js';
+import { forwardLoopDistance, pointAtDistance, stopClosingHour } from '../../shared/geo-engine.js';
 import { UFRPE_CAMPUS } from '../../shared/ufrpe-route.js';
 import { getA11yPrefs } from '../a11y.js';
 import { escapeHtml, getRouteStrokeColor, toast } from './helpers.js';
@@ -76,21 +76,22 @@ export function rebuildOfficialMapLayers() {
       S.stopMarkers.set(st.id, m);
     }
 
-    // Show closed night-shift departments (Zootecnia, Pesca) with clear lock marker
+    // Show closed departments (Pesca after 18h, Zootecnia after 19h) with clear lock marker
     for (const st of S.closedRouteStops) {
+      const closeH = stopClosingHour(st) || 19;
       const icon = window.L.divIcon({
         className: '',
-        html: `<div class="stop-pin is-closed" title="Fechado após 19h">🔒</div>`,
+        html: `<div class="stop-pin is-closed" title="Fechado após ${closeH}h">🔒</div>`,
         iconSize: [24, 24],
         iconAnchor: [12, 12]
       });
       const cm = window.L.marker([st.lat, st.lng], {
         icon,
-        alt: `${st.shortName}: fechado após 19h`
+        alt: `${st.shortName}: fechado após ${closeH}h`
       }).addTo(S.map);
-      cm.bindTooltip(`${escapeHtml(st.shortName)} — 🔒 Fechado após 19h (atendido 07h–19h)`, { direction: 'top', offset: [0, -10] });
+      cm.bindTooltip(`${escapeHtml(st.shortName)} — 🔒 Fechado após ${closeH}h (atendido 07h–${closeH}h)`, { direction: 'top', offset: [0, -10] });
       cm.on('click', () => {
-        toast(`${st.shortName} não é atendido após as 19h (departamento fechado).`);
+        toast(`${st.shortName} não é atendido após as ${closeH}h (departamento fechado).`);
       });
       S.closedMarkers.push(cm);
     }

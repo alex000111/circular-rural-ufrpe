@@ -466,7 +466,7 @@ export function getHistoricalEstimate(historyMap, clock, shift = 'day') {
 
   // Campus Dois Irmãos realistic baseline priors (clearly tagged as historical, overridden as data grows)
   let baseCrowd = 'tranquilo';
-  let baseLoopMin = shift === 'night' ? 35 : 45;
+  let baseLoopMin = shift === 'night' ? 35 : shift === 'evening' ? 40 : 45;
   let periodNote = 'fluxo moderado no campus';
 
   if (!clock.isWeekday || !clock.inOperatingWindow) {
@@ -482,12 +482,12 @@ export function getHistoricalEstimate(historyMap, clock, shift = 'day') {
     periodNote = 'horário de almoço / pico do RU';
   } else if (clock.totalMin >= 1020 && clock.totalMin <= 1139) {
     baseCrowd = 'enchendo';
-    baseLoopMin = 48;
-    periodNote = 'troca de turno tarde → noite';
+    baseLoopMin = shift === 'evening' ? 44 : 48;
+    periodNote = shift === 'evening' ? 'troca de turno (Pesca fechada às 18h)' : 'troca de turno tarde → noite';
   } else if (shift === 'night') {
     baseCrowd = 'tranquilo';
     baseLoopMin = 35;
-    periodNote = 'turno noturno sem Zootecnia e Pesca';
+    periodNote = 'turno noturno sem Pesca e Zootecnia';
   }
 
   const rec = historyMap?.[slotKey] || null;
@@ -704,6 +704,8 @@ export function recifeClock(nowMs = Date.now()) {
   const {
     startHour = 7,
     startMin = 0,
+    pescaEndHour = 18,
+    pescaEndMin = 0,
     dayRouteEndHour = 19,
     dayRouteEndMin = 0,
     endHour = 22,
@@ -711,18 +713,21 @@ export function recifeClock(nowMs = Date.now()) {
   } = UFRPE_CAMPUS.operatingHours;
   const isWeekday = day >= 1 && day <= 5;
   const startTotal = startHour * 60 + startMin;
+  const pescaEndTotal = pescaEndHour * 60 + pescaEndMin;
   const dayEndTotal = dayRouteEndHour * 60 + dayRouteEndMin;
   const endTotal = endHour * 60 + endMin;
   const inHours = totalMin >= startTotal && totalMin <= endTotal;
 
-  // Day route (includes Zootecnia & Pesca): 07:00 until 19:00; Night route (without Zootecnia & Pesca): from 19:00 onward
-  const autoShift = totalMin >= dayEndTotal ? 'night' : 'day';
+  // 07:00-17:59: full day route (Zootecnia + Pesca)
+  // 18:00-18:59: evening transition (Pesca closes at 18:00; Zootecnia stays open until 19:00)
+  // 19:00-22:30: night route (both Pesca & Zootecnia closed)
+  const autoShift = totalMin >= dayEndTotal ? 'night' : totalMin >= pescaEndTotal ? 'evening' : 'day';
 
   let factor = 1.0;
   if ((totalMin >= 450 && totalMin <= 525) || (totalMin >= 690 && totalMin <= 810) || (totalMin >= 1020 && totalMin <= 1140)) {
     factor = 1.2; // Horário de pico (entrada, almoço no RU, saída)
   } else if (totalMin >= dayEndTotal) {
-    factor = 0.88; // Noturno mais fluido (sem Zootecnia e Pesca)
+    factor = 0.88; // Noturno mais fluido (sem Pesca e Zootecnia)
   }
 
   return {
@@ -739,17 +744,35 @@ export function recifeClock(nowMs = Date.now()) {
 }
 
 /**
- * Splits full stop list into active vs closed stops for the selected shift ('day' | 'night').
+ * Returns the hour (e.g. 18 or 19) when a stop closes for the day, or null if served all operating hours.
+ */
+export function stopClosingHour(stop) {
+  if (stop && stop.closesAtHour != null && Number.isFinite(Number(stop.closesAtHour))) {
+    return Number(stop.closesAtHour);
+  }
+  return stop?.dayOnly ? 19 : null;
+}
+
+/**
+ * Splits full stop list into active vs closed stops for the selected shift ('day' | 'evening' | 'night').
+ *  - 'day'     (07:00–18:00): all stops active (includes Pesca & Zootecnia)
+ *  - 'evening' (18:00–19:00): stops with closesAtHour <= 18 closed (Pesca); Zootecnia stays active
+ *  - 'night'   (19:00–22:30): all dayOnly / early-closing stops closed (Pesca & Zootecnia)
  */
 export function partitionStopsByShift(allStops, shift = 'day') {
-  if (shift !== 'night') {
+  if (shift !== 'night' && shift !== 'evening') {
     return {
       activeStops: allStops.map((s, idx) => ({ ...s, order: idx + 1 })),
       closedStops: []
     };
   }
-  const active = allStops.filter(s => !s.dayOnly);
-  const closed = allStops.filter(s => Boolean(s.dayOnly));
+  const cutoffHour = shift === 'evening' ? 18 : 19;
+  const isClosed = s => {
+    const closeH = stopClosingHour(s);
+    return closeH != null && closeH <= cutoffHour;
+  };
+  const active = allStops.filter(s => !isClosed(s));
+  const closed = allStops.filter(isClosed);
   // Safety: never leave fewer than 2 active stops
   if (active.length < 2) {
     return { activeStops: allStops.map((s, idx) => ({ ...s, order: idx + 1 })), closedStops: [] };
@@ -989,7 +1012,9 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
   const baseLoopMinutes =
     effectiveShift === 'night'
       ? (campus.nightLoopMinutes || Math.max(10, Math.round((campus.typicalLoopMinutes || 25) * 0.72)))
-      : (campus.typicalLoopMinutes || 25);
+      : effectiveShift === 'evening'
+        ? (campus.eveningLoopMinutes || Math.max(12, Math.round((campus.typicalLoopMinutes || 25) * 0.89)))
+        : (campus.typicalLoopMinutes || 25);
   const activeLoopMinutes = historical.isObserved ? historical.avgLoopMin : baseLoopMinutes;
 
   const contributors = rawState.contributors || {};
@@ -1309,12 +1334,15 @@ export function computeBusSnapshot(prepared, rawState, nowMs = Date.now(), campu
       shift: effectiveShift,
       autoShift: clock.autoShift,
       mode: scheduleMeta?.mode || 'auto',
-      dayWindow: '07:00–19:00',
+      dayWindow: '07:00–18:00',
+      eveningWindow: '18:00–19:00',
       nightWindow: '19:00–22:30',
       label:
         effectiveShift === 'night'
-          ? '🌙 Rota Noturna (19h–22h30 · Zootecnia e Pesca fechadas)'
-          : '☀️ Rota Diurna (07h–19h · com Zootecnia e Pesca)',
+          ? '🌙 Rota Noturna (19h–22h30 · Pesca e Zootecnia fechadas)'
+          : effectiveShift === 'evening'
+            ? '🌆 Transição (18h–19h · Pesca fechada às 18h · Zootecnia aberta até 19h)'
+            : '☀️ Rota Diurna (07h–18h · com Zootecnia e Pesca)',
       closedStops
     },
     route: {
